@@ -48,6 +48,17 @@ twice = double
 CALLS = {"flaky": 0}
 
 
+@options(max_attempts=2, retry_base=0, retry_jitter=False)
+def stepped():
+    from tinyjobs import current_job, step
+
+    CALLS["stepped"] = CALLS.get("stepped", 0) + 1
+    fetched = step("fetch", CALLS.__getitem__, "stepped")
+    if current_job.get().attempts == 1:
+        raise Refused("down")
+    return [fetched, CALLS["stepped"]]
+
+
 @options(max_attempts=3, retry_base=0, retry_jitter=False)
 def flaky(succeed_on):
     CALLS["flaky"] += 1

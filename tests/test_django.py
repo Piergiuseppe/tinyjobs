@@ -630,6 +630,15 @@ class OptionTests(DjangoTestCase):
         self.assertEqual((result.return_value, result.attempts, len(result.errors)), (3, 3, 2))
         self.assertEqual(heard, {"started": ["RUNNING"] * 3, "finished": ["SUCCESSFUL"]})
 
+    def test_a_retried_task_gets_the_value_its_step_recorded(self):
+        self.tasks.CALLS["stepped"] = 0
+        result = self.tasks.stepped.enqueue()
+
+        self.assertEqual(self.drain(), 2)
+
+        result.refresh()
+        self.assertEqual((result.status, result.return_value), ("SUCCESSFUL", [1, 2]))
+
     def test_the_attempt_that_uses_the_last_one_fails_the_task_and_finishes_it(self):
         heard = self.heard()
         self.tasks.CALLS["flaky"] = 0
@@ -1421,7 +1430,7 @@ class CommandTests(DjangoTestCase):
         self.assertTrue(all(float(took) >= 1.4 for took in runs), done.stdout)
 
     def test_check_finds_the_tasks_of_the_installed_apps(self):
-        self.assertIn("15 task(s) registered", self.call("check"))
+        self.assertIn("16 task(s) registered", self.call("check"))
 
     def test_a_task_exposed_twice_is_discovered_once(self):
         names = self.backend.discover()
@@ -1441,7 +1450,7 @@ class CommandTests(DjangoTestCase):
 
             self.addCleanup(task_backends["other"].app.close)
             output = self.call("--backend", "other", "check")
-            self.assertIn("15 task(s) registered", output)
+            self.assertIn("16 task(s) registered", output)
 
     def test_stats_counts_jobs_enqueued_through_django(self):
         self.tasks.double.enqueue(1)

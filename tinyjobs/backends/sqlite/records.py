@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from ...models import Execution, Job, ScheduleState
+from ...models import Execution, Job, ScheduleState, Step
 from ...status import ExecutionStatus, JobStatus
 
 JOB_COLUMNS = (
@@ -94,6 +94,19 @@ def execution_from_row(row: sqlite3.Row) -> Execution:
         error_type=row["error_type"],
         traceback=row["traceback"],
         claim=row["claim"],
+    )
+
+
+def step_from_row(row: sqlite3.Row) -> Step:
+    return Step(
+        job_id=row["job_id"],
+        name=row["name"],
+        done=bool(row["done"]),
+        starts=row["starts"],
+        claim=row["claim"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        value=row["value"],
     )
 
 

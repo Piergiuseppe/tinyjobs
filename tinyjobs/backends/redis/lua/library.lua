@@ -198,7 +198,8 @@ local function forget(job)
   redis.call('ZREM', key('index', 'all'), job.id)
   redis.call('ZREM', key('index', 'queue', job.queue), job.id)
   redis.call('ZREM', key('results', job.task), job.id)
-  redis.call('DEL', job_key(job.id), key('executions', job.id))
+  redis.call('DEL', job_key(job.id), key('executions', job.id), key('steps', job.id))
+  redis.call('ZREM', key('stepped'), job.id)
 end
 
 local function shift(job, status, changes, removals)
@@ -276,6 +277,8 @@ local function insert(job)
     job.status = 'existing'
     return job.id
   end
+  redis.call('DEL', key('steps', job.id))
+  redis.call('ZREM', key('stepped'), job.id)
   if job.after then
     job.status = placed_after(parent_status(job))
     if job.status == 'cancelled' then
@@ -416,5 +419,32 @@ local function close_running_execution(job, status)
   local stored = redis.call('HGET', key('executions', job.id), claim_of(job))
   if stored and cjson.decode(stored).status == 'running' then
     record_execution(job.id, claim_of(job), { status = status, finished_at = NOW })
+  end
+end
+
+local function read_step(steps, name)
+  local stored = redis.call('HGET', steps, 'm:' .. name)
+  if not stored then
+    return nil
+  end
+  local done, starts, claim, started_at, finished_at =
+    string.match(stored, '^(%d)|(%d+)|(%d+)|([^|]*)|([^|]*)$')
+  return {
+    done = done, starts = tonumber(starts), claim = tonumber(claim),
+    started_at = started_at, finished_at = finished_at,
+  }
+end
+
+local function write_step(steps, name, step)
+  redis.call('HSET', steps, 'm:' .. name, table.concat({
+    step.done, step.starts, step.claim, step.started_at, step.finished_at,
+  }, '|'))
+end
+
+local function write_step_value(steps, name, present, value)
+  if present == '1' then
+    redis.call('HSET', steps, 'v:' .. name, value)
+  else
+    redis.call('HDEL', steps, 'v:' .. name)
   end
 end

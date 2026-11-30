@@ -70,6 +70,7 @@ from ...models import (
     QueueStats,
     ScheduleState,
     Stats,
+    Step,
 )
 from ...retention import RetentionPolicy
 from ...runtime import spared_until_close
@@ -87,8 +88,17 @@ from .records import (
     job_arrays,
     job_from_row,
     schedule_from_row,
+    step_from_row,
 )
-from .schema import ARBITERS, INDEXES, SCHEMA_VERSION, STATISTICS, UPGRADABLE_VERSIONS, Tables
+from .schema import (
+    ARBITERS,
+    EXTENDABLE_VERSIONS,
+    INDEXES,
+    SCHEMA_VERSION,
+    STATISTICS,
+    UPGRADABLE_VERSIONS,
+    Tables,
+)
 
 DEFAULT_PREFIX = "tinyjobs"
 DEFAULT_MIN_CONNECTIONS = 1
@@ -99,7 +109,7 @@ DEFAULT_STATEMENT_TIMEOUT = 30.0
 SHORTEST_STATEMENT_SECONDS = 0.001
 LONGEST_STATEMENT_SECONDS = (2**31 - 1) / 1000
 SAFE_SEARCH_PATH = "pg_catalog, pg_temp"
-TABLE_KINDS = ("jobs", "executions", "schedules", "meta", "limits")
+TABLE_KINDS = ("jobs", "executions", "schedules", "meta", "limits", "steps")
 IDLE_IN_TRANSACTION_SECONDS = 60
 SETUP_LOCK_SECONDS = 5
 SETUP_WAIT_SECONDS = 60.0
@@ -358,6 +368,7 @@ class PostgresBackend(BaseBackend):
         loop_bound=True,
         limits=True,
         after=True,
+        steps=True,
     )
 
     def __init__(
@@ -511,7 +522,7 @@ class PostgresBackend(BaseBackend):
                 try:
                     await self._create()
                     break
-                except CREATION_RACES:
+                except (*CREATION_RACES, errors.LockNotAvailable):
                     if attempt == SETUP_ATTEMPTS - 1:
                         raise
         skipped: set[str] = set()
@@ -842,7 +853,12 @@ class PostgresBackend(BaseBackend):
                 return
             if stored in UPGRADABLE_VERSIONS:
                 await connection.execute(UNTIMED_UPGRADE)
-            for statement in placed.within.ddl(schema_missing=placed.schema_missing):
+            statements = (
+                placed.within.extension()
+                if stored in EXTENDABLE_VERSIONS
+                else placed.within.ddl(schema_missing=placed.schema_missing)
+            )
+            for statement in statements:
                 await connection.execute(statement, {})
             created = await self._placed(connection)
             if created.tables != len(TABLE_KINDS) or created.within.schema != placed.within.schema:
@@ -858,6 +874,8 @@ class PostgresBackend(BaseBackend):
                 )
                 for statement in created.within.upgrade([row["name"] for row in checks]):
                     await connection.execute(statement, {})
+            if stored in EXTENDABLE_VERSIONS:
+                await connection.execute(created.within.versioned(), {})
             for statement in created.within.seeds():
                 await connection.execute(statement, {})
 
@@ -1598,6 +1616,40 @@ class PostgresBackend(BaseBackend):
     async def executions(self, job_id: str) -> list[Execution]:
         rows = await self._lookup(self._queries.executions, {"id": job_id})
         return [execution_from_row(row) for row in rows]
+
+    async def steps(self, job_id: str) -> list[Step]:
+        rows = await self._lookup(self._queries.steps, {"id": job_id})
+        return [step_from_row(row) for row in rows]
+
+    async def start_step(self, job: Job, name: str) -> bool:
+        now = await self._now()
+        return await self._changed(self._queries.start_step, self._held(job, now, name=name))
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        now = await self._now()
+        return await self._changed(
+            self._queries.save_step, self._held(job, now, name=name, value=value, done=done)
+        )
+
+    async def copy_steps(self, steps: Sequence[Step]) -> None:
+        if not steps:
+            return
+        await self._retrying(
+            self._queries.copy_steps,
+            {
+                "jobs": [step.job_id for step in steps],
+                "names": [step.name for step in steps],
+                "dones": [step.done for step in steps],
+                "starts": [step.starts for step in steps],
+                "claims": [step.claim for step in steps],
+                "started": [step.started_at for step in steps],
+                "finished": [step.finished_at for step in steps],
+                "values": [step.value for step in steps],
+            },
+            rows=False,
+        )
 
     async def reap_expired(self) -> int:
         now = await self._now()

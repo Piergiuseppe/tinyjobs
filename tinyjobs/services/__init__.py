@@ -5,6 +5,7 @@ from .hooks import Hooks
 from .lifecycle import JobLifecycleService
 from .scheduling import Firing, SchedulingService, Tick
 from .serialization import SerializationService
+from .stepping import StepService
 
 __all__ = [
     "Attempt",
@@ -17,5 +18,6 @@ __all__ = [
     "JobLifecycleService",
     "SchedulingService",
     "SerializationService",
+    "StepService",
     "Tick",
 ]

@@ -104,6 +104,10 @@ def frozen_error() -> None:
     raise Frozen(3)
 
 
+def raise_frozen() -> None:
+    raise Frozen(4)
+
+
 @app.task(isolated=True, retry_on=(ValueError,))
 def unicode_error() -> None:
     raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte")

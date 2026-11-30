@@ -235,6 +235,47 @@ class JobPageTests(DashboardCase):
         self.assertIn(f'action="/jobs/{job.id}/retry"', page)
         self.assertNotIn(f'action="/jobs/{job.id}/cancel"', page)
 
+    def test_a_job_page_lists_its_steps_with_their_state_and_value(self):
+        @self.app.task(name="onboard", max_attempts=1)
+        def onboard():
+            tinyjobs.step("fetch", lambda: "<b>profile</b>")
+            tinyjobs.step("email", lambda: 1 / 0)
+
+        job = onboard.enqueue()
+        self.app.drain()
+
+        page = self.html(f"/jobs/{job.id}")
+        described = self.get(f"/api/jobs/{job.id}").body
+        self.assertIn("<h2>Steps</h2>", page)
+        self.assertIn('<span class="status status-done">done</span>', page)
+        self.assertIn('<span class="status status-interrupted">interrupted</span>', page)
+        self.assertIn("<code>&#x27;&lt;b&gt;profile&lt;/b&gt;&#x27;</code>", page)
+        steps = json.loads(described)["steps"]
+        self.assertEqual(
+            [(step["name"], step["status"], step["starts"]) for step in steps],
+            [("fetch", "done", 1), ("email", "interrupted", 1)],
+        )
+
+    def test_a_job_page_shows_the_first_steps_and_counts_the_rest(self):
+        @self.app.task(name="many")
+        def many():
+            for number in range(203):
+                tinyjobs.step(f"item:{number:03}", lambda: None)
+
+        job = many.enqueue()
+        self.app.drain()
+
+        page = self.html(f"/jobs/{job.id}")
+        self.assertIn("item:199", page)
+        self.assertNotIn("item:200", page)
+        self.assertIn("<p>and 3 more, by first start</p>", page)
+
+    def test_a_job_without_steps_has_no_steps_section(self):
+        job = self.add.enqueue(1, 2)
+        self.app.drain()
+
+        self.assertNotIn("<h2>Steps</h2>", self.html(f"/jobs/{job.id}"))
+
     def test_a_queued_job_offers_cancel_only(self):
         job = self.add.enqueue(1, 2)
         page = self.html(f"/jobs/{job.id}")

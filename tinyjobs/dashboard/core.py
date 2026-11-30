@@ -10,8 +10,9 @@ from urllib.parse import quote
 from ..app import TinyJobs
 from ..deadlines import STATS_BUDGET, within
 from ..exceptions import AppClosedError, UnknownTaskError, error_message
-from ..models import Execution, Job, ScheduleState
+from ..models import Execution, Job, ScheduleState, Step
 from ..status import JobStatus
+from ..steps import step_status
 from ..web import Request, Response
 from . import pages
 
@@ -28,6 +29,7 @@ JSON = "application/json"
 STATIC = {"style.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
 STATIC_CACHE = "max-age=86400"
 JOB_ACTIONS = ("retry", "cancel")
+STEPS_SHOWN = 200
 SCHEDULE_ACTIONS = {
     "pause": "pause_schedule",
     "resume": "resume_schedule",
@@ -148,6 +150,9 @@ class Dashboard:
         data["now"] = app.clock.now()
         data.update(describe_payload(app, job))
         data["executions"] = [describe_execution(execution) for execution in await app.aexecutions(job_id)]
+        steps = await app.asteps(job_id)
+        data["steps"] = [describe_step(app, job, step) for step in steps[:STEPS_SHOWN]]
+        data["steps_not_shown"] = max(0, len(steps) - STEPS_SHOWN)
         data["actions"] = {"retry": job.status in RETRYABLE, "cancel": job.status in CANCELLABLE}
         return data
 
@@ -287,6 +292,24 @@ def describe_execution(execution: Execution) -> dict[str, Any]:
         "error_type": execution.error_type,
         "traceback": execution.traceback,
     }
+
+
+def describe_step(app: TinyJobs, job: Job, step: Step) -> dict[str, Any]:
+    described: dict[str, Any] = {
+        "name": step.name,
+        "status": step_status(job, step),
+        "starts": step.starts,
+        "started_at": step.started_at,
+        "finished_at": step.finished_at,
+        "value": None,
+        "value_error": None,
+    }
+    if step.value is not None:
+        try:
+            described["value"] = repr(app.serialization.decode_result(step.value, job.codec))
+        except Exception as error:
+            described["value_error"] = error_message(error)
+    return described
 
 
 def describe_schedule(state: ScheduleState, *, declared: bool) -> dict[str, Any]:

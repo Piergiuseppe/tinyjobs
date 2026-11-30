@@ -300,7 +300,7 @@ async def drop(prefix: str, schema: str | None = None) -> None:
     qualify = f'"{schema}".' if schema else ""
     tables = ", ".join(
         f'{qualify}"{prefix}_{table}"'
-        for table in ("executions", "jobs", "schedules", "meta", "limits", "ran")
+        for table in ("steps", "executions", "jobs", "schedules", "meta", "limits", "ran")
     )
     for attempt in range(DROP_ATTEMPTS):
         try:
@@ -377,14 +377,39 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(stored, [(newer,)])
 
+    async def test_a_store_of_the_release_before_gains_the_steps_after_a_lock_timeout(self):
+        from psycopg import errors
+
+        from tinyjobs.backends.postgres.backend import PostgresBackend
+
+        await sql(f'DROP TABLE "{self.prefix}_steps"')
+        await sql(f"UPDATE \"{self.prefix}_meta\" SET value = '3' WHERE key = 'schema_version'")
+        create, timeouts = PostgresBackend._create, [errors.LockNotAvailable("busy")]
+
+        async def creating(backend):
+            if timeouts:
+                raise timeouts.pop()
+            await create(backend)
+
+        with mock.patch.object(PostgresBackend, "_create", creating):
+            upgraded = await self.open()
+
+        job = (await upgraded.enqueue_many([make_job()]))[0]
+        [held] = await upgraded.claim(worker_id="worker-a", queues=["default"], limit=1, lease_seconds=60)
+        self.assertEqual((held.id, await upgraded.start_step(held, "fetch")), (job.id, True))
+        self.assertEqual(
+            await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
+            [("4",)],
+        )
+
     async def test_a_newer_store_that_says_this_release_works_on_it_is_used_as_it_is(self):
-        from tinyjobs.backends.postgres.schema import SCHEMA_VERSION
+        from tinyjobs.backends.postgres.schema import COMPATIBLE_SINCE, SCHEMA_VERSION
 
         meta = f'SELECT key, value FROM "{self.prefix}_meta" WHERE key = ANY(%(keys)s) ORDER BY key'
         keys = {"keys": ["compatible_since", "schema_version"]}
         self.assertEqual(
             await sql(meta, keys),
-            [("compatible_since", str(SCHEMA_VERSION)), ("schema_version", str(SCHEMA_VERSION))],
+            [("compatible_since", str(COMPATIBLE_SINCE)), ("schema_version", str(SCHEMA_VERSION))],
         )
         newer = str(SCHEMA_VERSION + 1)
         await sql(
@@ -394,7 +419,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         beside = await self.open()
         self.assertEqual(
             await sql(meta, keys),
-            [("compatible_since", str(SCHEMA_VERSION)), ("schema_version", newer)],
+            [("compatible_since", str(COMPATIBLE_SINCE)), ("schema_version", newer)],
         )
         job = await beside.enqueue(make_job())
         self.assertEqual([claimed.id for claimed in await self.claim()], [job.id])
@@ -443,7 +468,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         upgraded = await self.open()
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
         self.assertEqual(
             await sql(
@@ -507,7 +532,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         upgraded = await self.open()
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
         self.assertEqual(
             await sql(
@@ -742,7 +767,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(child.status, JobStatus.WAITING)
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
 
     async def test_children_sent_while_their_parents_finish_are_never_left_waiting(self):
@@ -891,7 +916,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(setting_up, 10)
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
 
     async def test_a_short_read_holding_jobs_of_a_saturated_task_runs_one_statement(self):

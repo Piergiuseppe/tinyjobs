@@ -18,7 +18,7 @@ from tinyjobs.backends.base import LEASE_EXPIRED_MESSAGE
 from tinyjobs.backends.managed import ManagedBackend
 from tinyjobs.clock import Clock
 from tinyjobs.exceptions import AppClosedError, SynchronousCallInsideEventLoopError
-from tinyjobs.models import Execution, ExecutionError, Job, Page, QueueStats, Stats
+from tinyjobs.models import Execution, ExecutionError, Job, Page, QueueStats, Stats, Step
 from tinyjobs.runtime import LoopRunner
 from tinyjobs.status import ExecutionStatus, JobStatus
 from tinyjobs.testing import BackendContract
@@ -34,7 +34,7 @@ def locked(method):
 
 
 class RamBackend(BaseBackend):
-    capabilities = Capabilities(retention=True)
+    capabilities = Capabilities(retention=True, steps=True)
 
     def __init__(self, url: str, *, clock: Clock | None = None, **options) -> None:
         self._clock = clock or Clock()
@@ -42,6 +42,7 @@ class RamBackend(BaseBackend):
         self._order: dict[str, int] = {}
         self._sent = count()
         self._runs: dict[str, list[Execution]] = {}
+        self._steps: dict[str, dict[str, Step]] = {}
         self._purged_at: float | None = None
         self._lock = threading.Lock()
 
@@ -206,7 +207,7 @@ class RamBackend(BaseBackend):
             for other in self._jobs.values()
         ):
             return False
-        del self._jobs[job_id], self._runs[job_id], self._order[job_id]
+        self._forget(job_id)
         return True
 
     @locked
@@ -233,6 +234,43 @@ class RamBackend(BaseBackend):
     @locked
     async def executions(self, job_id: str) -> list[Execution]:
         return [replace(run) for run in self._runs.get(job_id, [])]
+
+    @locked
+    async def steps(self, job_id: str) -> list[Step]:
+        steps = self._steps.get(job_id, {}).values()
+        return sorted(steps, key=lambda step: (step.started_at, step.name))
+
+    @locked
+    async def start_step(self, job: Job, name: str) -> bool:
+        held = self._held(job)
+        if held is None:
+            return False
+        steps = self._steps.setdefault(job.id, {})
+        step = steps.get(name)
+        if step is None:
+            steps[name] = Step(job.id, name, claim=held.claims, started_at=self._clock.now())
+        elif not step.done and step.claim != held.claims:
+            steps[name] = replace(step, starts=step.starts + 1, claim=held.claims)
+        return True
+
+    @locked
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        step = self._steps.get(job.id, {}).get(name)
+        if self._held(job) is None or step is None or (step.done and not done):
+            return False
+        finished_at = self._clock.now() if done else None
+        self._steps[job.id][name] = replace(
+            step, value=value, done=done, finished_at=finished_at
+        )
+        return True
+
+    @locked
+    async def copy_steps(self, steps) -> None:
+        for step in steps:
+            if step.job_id in self._jobs:
+                self._steps.setdefault(step.job_id, {}).setdefault(step.name, step)
 
     @locked
     async def reap_expired(self) -> int:
@@ -306,8 +344,12 @@ class RamBackend(BaseBackend):
             past.sort(key=lambda job: job.finished_at)
             doomed.extend(past[: policy.maximum_per_sweep - len(doomed)])
         for job in doomed:
-            del self._jobs[job.id], self._runs[job.id], self._order[job.id]
+            self._forget(job.id)
         return len(doomed)
+
+    def _forget(self, job_id: str) -> None:
+        del self._jobs[job_id], self._runs[job_id], self._order[job_id]
+        self._steps.pop(job_id, None)
 
     def _held(self, job: Job) -> Job | None:
         current = self._jobs.get(job.id)

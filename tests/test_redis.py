@@ -55,6 +55,65 @@ class RedisContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
             await client.delete(*keys)
         await super().asyncTearDown()
 
+    async def test_steps_whose_job_an_older_release_deleted_go_at_the_next_sweep(self):
+        from tinyjobs.retention import RetentionPolicy
+
+        gone, kept = await self.claimed_one(), await self.claimed_one()
+        for job in (gone, kept):
+            await self.backend.start_step(job, "fetch")
+        client = self.backend._client
+        await client.delete(f"{{{self.prefix}}}:job:{gone.id}")
+        self.clock.advance(1)
+
+        await self.backend.purge(RetentionPolicy(success=60.0), self.clock.now())
+
+        left = await client.exists(f"{{{self.prefix}}}:steps:{gone.id}")
+        tracked = await client.zrange(f"{{{self.prefix}}}:stepped", 0, -1)
+        self.assertEqual((left, tracked), (0, [kept.id.encode()]))
+        self.assertEqual(await self.step_names(kept), ["fetch"])
+
+    async def test_a_job_sent_under_an_id_whose_steps_were_left_behind_starts_without_them(self):
+        job = await self.claimed_one()
+        await self.backend.start_step(job, "fetch")
+        await self.backend.save_step(job, "fetch", b"1", True)
+        await self.backend._client.delete(f"{{{self.prefix}}}:job:{job.id}")
+
+        await self.backend.enqueue(make_job(id=job.id))
+
+        self.assertEqual(await self.backend.steps(job.id), [])
+
+    async def test_a_purge_with_retention_off_still_drops_the_steps_left_behind(self):
+        from tinyjobs.retention import KEEP_EVERYTHING
+
+        job = await self.claimed_one()
+        await self.backend.start_step(job, "fetch")
+        client = self.backend._client
+        await client.delete(f"{{{self.prefix}}}:job:{job.id}")
+        self.clock.advance(1)
+
+        removed = await self.backend.purge(KEEP_EVERYTHING, self.clock.now())
+
+        self.assertIsNone(removed)
+        self.assertEqual(await client.exists(f"{{{self.prefix}}}:steps:{job.id}"), 0)
+
+    async def test_a_sweep_looks_at_no_more_steps_than_it_would_prune_jobs(self):
+        from tinyjobs.backends.redis import backend
+        from tinyjobs.retention import RetentionPolicy
+
+        client = self.backend._client
+        for _ in range(3):
+            job = await self.claimed_one()
+            await self.backend.start_step(job, "fetch")
+            await client.delete(f"{{{self.prefix}}}:job:{job.id}")
+        self.clock.advance(1)
+
+        with mock.patch.object(backend, "SWEEP_BATCH", 1):
+            await self.backend.purge(
+                RetentionPolicy(success=60.0, maximum_per_sweep=2), self.clock.now()
+            )
+
+        self.assertEqual(await client.zcard(f"{{{self.prefix}}}:stepped"), 1)
+
     async def test_a_claim_whose_answer_was_lost_hands_its_jobs_back_as_never_claimed(self):
         real = self.backend._scripts.run
 
@@ -235,17 +294,17 @@ class RedisContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_a_newer_store_that_says_this_release_works_on_it_is_used_as_it_is(self):
-        from tinyjobs.backends.redis.backend import SCHEMA_VERSION
+        from tinyjobs.backends.redis.backend import COMPATIBLE_SINCE, SCHEMA_VERSION
 
         client = self.backend._client
         version = self.backend._keys("schema_version")
         since = self.backend._keys("compatible_since")
-        self.assertEqual(int(await client.get(since)), SCHEMA_VERSION)
+        self.assertEqual(int(await client.get(since)), COMPATIBLE_SINCE)
         await client.set(version, SCHEMA_VERSION + 1)
         beside = await self.open()
         self.assertEqual(
             (int(await client.get(version)), int(await client.get(since))),
-            (SCHEMA_VERSION + 1, SCHEMA_VERSION),
+            (SCHEMA_VERSION + 1, COMPATIBLE_SINCE),
         )
         job = await beside.enqueue(make_job())
         self.assertEqual([claimed.id for claimed in await self.claim()], [job.id])
@@ -697,7 +756,7 @@ class RedisContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         version = self.backend._keys("schema_version")
         await client.set(version, 2)
         await self.backend.setup()
-        self.assertEqual(int(await client.get(version)), 4)
+        self.assertEqual(int(await client.get(version)), 5)
         tasks = [job.task for job in running]
         self.assertEqual(
             (await self.a_store_holding_jobs())["running_tasks"],

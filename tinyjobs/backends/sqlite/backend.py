@@ -21,6 +21,7 @@ from ...models import (
     QueueStats,
     ScheduleState,
     Stats,
+    Step,
 )
 from ...retention import RetentionPolicy
 from ...exceptions import (
@@ -51,6 +52,7 @@ from .records import (
     job_from_row,
     job_to_row,
     schedule_from_row,
+    step_from_row,
 )
 from .schema import (
     ADDED_COLUMNS,
@@ -144,6 +146,7 @@ LOCK_FREE_CALLS = frozenset(
         "_get_sync",
         "_list_sync",
         "_executions_sync",
+        "_steps_sync",
         "_counts_by_status_sync",
         "_stats_sync",
         "_audit_sync",
@@ -173,6 +176,7 @@ class SQLiteBackend(BaseBackend):
         result_ttl=True,
         limits=True,
         after=True,
+        steps=True,
     )
 
     def __init__(
@@ -353,6 +357,20 @@ class SQLiteBackend(BaseBackend):
 
     async def executions(self, job_id: str) -> list[Execution]:
         return await self._call(self._executions_sync, job_id)
+
+    async def steps(self, job_id: str) -> list[Step]:
+        return await self._call(self._steps_sync, job_id)
+
+    async def start_step(self, job: Job, name: str) -> bool:
+        return await self._call(self._start_step_sync, job, name)
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        return await self._call(self._save_step_sync, job, name, value, done)
+
+    async def copy_steps(self, steps: Sequence[Step]) -> None:
+        await self._call(self._copy_steps_sync, steps)
 
     async def reap_expired(self) -> int:
         return await self._call(self._reap_expired_sync)
@@ -915,6 +933,49 @@ class SQLiteBackend(BaseBackend):
             self._queries.select_executions, (job_id,)
         ).fetchall()
         return [execution_from_row(row) for row in rows]
+
+    def _steps_sync(self, job_id: str) -> list[Step]:
+        rows = self._connections.connection.execute(
+            self._queries.select_steps, (job_id,)
+        ).fetchall()
+        return [step_from_row(row) for row in rows]
+
+    def _start_step_sync(self, job: Job, name: str) -> bool:
+        held = (job.id, job.worker_id, job.claims)
+        with self._connections.write() as connection:
+            cursor = connection.execute(
+                self._queries.start_step, (name, self._clock.now(), *held)
+            )
+        return cursor.rowcount == 1
+
+    def _save_step_sync(self, job: Job, name: str, value: bytes | None, done: bool) -> bool:
+        held = (job.id, job.worker_id, job.claims)
+        finished_at = self._clock.now() if done else None
+        with self._connections.write() as connection:
+            cursor = connection.execute(
+                self._queries.save_step,
+                (value, done, finished_at, job.id, name, done, *held),
+            )
+        return cursor.rowcount == 1
+
+    def _copy_steps_sync(self, steps: Sequence[Step]) -> None:
+        with self._connections.write() as connection:
+            connection.executemany(
+                self._queries.copy_step,
+                [
+                    (
+                        step.name,
+                        step.done,
+                        step.starts,
+                        step.claim,
+                        step.started_at,
+                        step.finished_at,
+                        step.value,
+                        step.job_id,
+                    )
+                    for step in steps
+                ],
+            )
 
     def _reap_expired_sync(self) -> int:
         now = self._clock.now()

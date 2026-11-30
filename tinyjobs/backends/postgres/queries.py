@@ -178,6 +178,7 @@ class Queries:
         self.schema = tables.schema
         jobs, executions = tables.jobs, tables.executions
         schedules, meta, limits = tables.schedules, tables.meta, tables.limits
+        steps = tables.steps
         columns = job_columns()
         horizon = f"least({NOW}, {SERVER})" if following else NOW
         lease_end = (
@@ -1075,6 +1076,53 @@ class Queries:
             SELECT id, job_id, attempt, claim, status, worker_id, started_at,
                    finished_at, error_type, traceback
               FROM {executions} WHERE job_id = %(id)s ORDER BY claim ASC
+        """
+
+        self.steps = f"""
+            SELECT job_id, name, done, starts, claim, started_at, finished_at, value
+              FROM {steps} WHERE job_id = %(id)s ORDER BY started_at ASC, name ASC
+        """
+
+        self.start_step = f"""
+            WITH started AS (
+                INSERT INTO {steps} AS step (job_id, name, claim, started_at)
+                SELECT id, %(name)s::text, claims, %(now)s::double precision
+                  FROM {jobs} WHERE {held}
+                ON CONFLICT (job_id, name) DO UPDATE
+                   SET starts = step.starts
+                              + (NOT step.done AND step.claim <> excluded.claim)::integer,
+                       claim = CASE WHEN step.done THEN step.claim ELSE excluded.claim END
+                RETURNING 1
+            )
+            SELECT count(*) AS changed FROM started
+        """
+
+        self.save_step = f"""
+            WITH saved AS (
+                UPDATE {steps}
+                   SET value = %(value)s::bytea, done = %(done)s::boolean,
+                       finished_at = CASE WHEN %(done)s::boolean
+                                          THEN %(now)s::double precision END
+                 WHERE job_id = %(id)s AND name = %(name)s::text
+                   AND (NOT done OR %(done)s::boolean)
+                   AND EXISTS (SELECT FROM {jobs} WHERE {held})
+                RETURNING 1
+            )
+            SELECT count(*) AS changed FROM saved
+        """
+
+        self.copy_steps = f"""
+            INSERT INTO {steps}
+                   (job_id, name, done, starts, claim, started_at, finished_at, value)
+            SELECT copied.*
+              FROM unnest(
+                       %(jobs)s::text[], %(names)s::text[], %(dones)s::boolean[],
+                       %(starts)s::integer[], %(claims)s::integer[],
+                       %(started)s::double precision[], %(finished)s::double precision[],
+                       %(values)s::bytea[]
+                   ) AS copied (job_id, name, done, starts, claim, started_at, finished_at, value)
+             WHERE EXISTS (SELECT FROM {jobs} AS job WHERE job.id = copied.job_id)
+            ON CONFLICT (job_id, name) DO NOTHING
         """
 
         self.count_by_status = (

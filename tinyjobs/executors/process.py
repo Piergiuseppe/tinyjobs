@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -41,7 +41,7 @@ from ..exiting import (
     signal_name,
     stop_signals_blocked,
 )
-from ..current import current_job
+from ..steps import attempting
 from ..models import Job, JobPayload
 from .base import Executor
 
@@ -748,13 +748,14 @@ def _run(conn: Any, request: tuple, state: _State) -> None:
         _reply(conn, _failure(error))
         return
     conn.send(("started",))
-    token = (
-        None
+    running = (
+        nullcontext()
         if job is None
-        else current_job.set(replace(job, payload=encoded).bound_to(task.app))
+        else attempting(replace(job, payload=encoded).bound_to(task.app), apart=True)
     )
     try:
-        result = task.function(*raw["args"], **raw["kwargs"])
+        with running:
+            result = task.function(*raw["args"], **raw["kwargs"])
     except Retry as error:
         answer = ("retry", error.in_, error.at)
     except Abandon as error:
@@ -766,9 +767,6 @@ def _run(conn: Any, request: tuple, state: _State) -> None:
             answer = ("ok", serialization.encode_result(result, codec))
         except Exception as error:
             answer = ("unencodable", *_failure(error)[1:]) if store_result else ("ok", None)
-    finally:
-        if token is not None:
-            current_job.reset(token)
     _reply(conn, answer)
 
 

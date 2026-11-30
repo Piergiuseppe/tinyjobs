@@ -147,6 +147,18 @@ class Execution:
 
 
 @dataclass(frozen=True, slots=True)
+class Step:
+    job_id: str
+    name: str
+    done: bool = False
+    starts: int = 1
+    claim: int = 0
+    started_at: float = 0.0
+    finished_at: float | None = None
+    value: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionError:
     type: str
     message: str

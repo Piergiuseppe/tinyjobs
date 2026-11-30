@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tinyjobs import TinyJobs
 from tinyjobs.cli import build_parser, main
@@ -31,6 +32,14 @@ def echo(value):
 @app.task(name="fixture.tick", cron="*/5 * * * *", timezone="Europe/Rome")
 def tick():
     return None
+
+
+@app.task(name="fixture.stepped", max_attempts=1)
+def stepped():
+    from tinyjobs import step
+
+    step("fetch", lambda: 7)
+    step("email", lambda: 1 / 0)
 '''
 
 PLAIN_FIXTURE = '''
@@ -97,6 +106,20 @@ class CommandLineTests(FixtureApp, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("fixture.echo", output)
         self.assertIn("'hi'", output)
+
+    def test_jobs_show_lists_the_steps_of_a_job(self):
+        _, job_id = self.invoke("send", "--app", "fixture_app:app", "fixture.stepped")
+        load_app("fixture_app:app").drain()
+
+        code, output = self.invoke("jobs", "--app", "fixture_app:app", "show", job_id.strip())
+
+        self.assertEqual(code, 0)
+        listed = [line.split() for line in output.split("steps\n")[1].splitlines()]
+        self.assertEqual(listed[0][:3], ["STEP", "STATUS", "STARTS"])
+        self.assertEqual(
+            [line[:3] for line in listed[-2:]],
+            [["fetch", "done", "1"], ["email", "interrupted", "1"]],
+        )
 
     def test_jobs_show_reports_a_missing_id(self):
         code, output = self.invoke(
@@ -407,6 +430,8 @@ def tinyjobs_dir() -> str:
 
 
 class PurgeCommandTests(FixtureApp, unittest.TestCase):
+    NO_RETENTION = ("--retain-success", "0", "--retain-cancelled", "0", "--retain-failed", "0")
+
     def test_purge_works_as_the_very_first_command(self):
         code, output = self.invoke(
             "purge", "--app", "fixture_app:app", "--before", "1d"
@@ -449,6 +474,24 @@ class PurgeCommandTests(FixtureApp, unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertIn("disabled", output)
+
+    def test_a_disabled_policy_still_sweeps_what_no_job_owns(self):
+        with mock.patch.object(TinyJobs, "purge", autospec=True) as purge:
+            code, _ = self.invoke("purge", "--app", "fixture_app:app", *self.NO_RETENTION)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(purge.call_count, 1)
+        self.assertFalse(purge.call_args.args[1].enabled)
+
+    def test_a_dry_run_with_a_disabled_policy_sweeps_nothing(self):
+        with mock.patch.object(TinyJobs, "purge", autospec=True) as purge:
+            code, output = self.invoke(
+                "purge", "--app", "fixture_app:app", *self.NO_RETENTION, "--dry-run"
+            )
+
+        self.assertEqual(code, 0)
+        self.assertIn("disabled", output)
+        self.assertEqual(purge.call_count, 0)
 
     def test_a_bad_duration_is_rejected(self):
         with self.assertRaises(SystemExit):

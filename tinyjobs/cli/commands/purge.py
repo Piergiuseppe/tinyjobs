@@ -39,7 +39,9 @@ class PurgeCommand(Command):
         app = self.resolve_app(args)
         policy = self._policy(args, app.retention)
         if not policy.enabled:
-            print("retention is disabled by these settings, nothing to do")
+            if not args.dry_run:
+                app.purge(policy)
+            print("retention is disabled by these settings, no job is pruned")
             return 0
 
         counts = app.counts()

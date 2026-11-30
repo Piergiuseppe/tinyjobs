@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Collection, Mapping, Protocol, Sequence, runtime_checkable
 
 from ..limits import Limit
-from ..models import Execution, ExecutionError, Job, Page, ScheduleState, Stats
+from ..exceptions import UnsupportedCapabilityError
+from ..models import Execution, ExecutionError, Job, Page, ScheduleState, Stats, Step
 from ..retention import RetentionPolicy
 from ..status import ExecutionStatus, JobStatus
 
@@ -14,6 +15,8 @@ from ..status import ExecutionStatus, JobStatus
 LEASE_EXPIRED_MESSAGE = (
     "lease expired: the worker holding this job stopped reporting"
 )
+
+NO_STEPS_MESSAGE = "this backend does not keep the steps of a job"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +32,7 @@ class Capabilities:
     result_ttl: bool = False
     limits: bool = False
     after: bool = False
+    steps: bool = False
 
 
 @runtime_checkable
@@ -99,6 +103,16 @@ class Backend(Protocol):
 
     async def executions(self, job_id: str) -> list[Execution]: ...
 
+    async def steps(self, job_id: str) -> list[Step]: ...
+
+    async def start_step(self, job: Job, name: str) -> bool: ...
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool: ...
+
+    async def copy_steps(self, steps: Sequence[Step]) -> None: ...
+
     async def reap_expired(self) -> int: ...
 
     async def counts_by_status(self) -> dict[str, int]: ...
@@ -159,6 +173,20 @@ class BaseBackend(ABC):
         self, tasks: Collection[str], queues: Sequence[str] | None = None
     ) -> int:
         return 0
+
+    async def steps(self, job_id: str) -> list[Step]:
+        return []
+
+    async def start_step(self, job: Job, name: str) -> bool:
+        raise UnsupportedCapabilityError(NO_STEPS_MESSAGE)
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        raise UnsupportedCapabilityError(NO_STEPS_MESSAGE)
+
+    async def copy_steps(self, steps: Sequence[Step]) -> None:
+        raise UnsupportedCapabilityError(NO_STEPS_MESSAGE)
 
     async def purge(self, policy: RetentionPolicy, now: float) -> int | None:
         return None

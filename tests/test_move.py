@@ -15,13 +15,14 @@ from dataclasses import replace
 from threading import Event
 from unittest import mock
 
-from tinyjobs import TinyJobs
+from tinyjobs import TinyJobs, moving
 from tinyjobs.cli.main import main
 from tinyjobs.exceptions import ConfigurationError, JobNotFoundError
 from tinyjobs.ids import new_job_id
 from tinyjobs.models import ExecutionError
 from tinyjobs.moving import (
     NEEDS_AFTER,
+    NEEDS_STEPS,
     PROBE_QUEUE,
     PROBE_TASK,
     Move,
@@ -93,6 +94,21 @@ class Stores(unittest.TestCase):
             worker_id="host/1/test", queues=["default"], limit=10, lease_seconds=lease
         ))
 
+    def halfway(self, *numbers):
+        self.add(*numbers)
+        [held] = self.claimed(self.old, 30)
+        backend = self.old.backend
+
+        async def recorded():
+            await backend.start_step(held, "fetch")
+            await backend.save_step(held, "fetch", b'"profile"', True)
+            await backend.start_step(held, "email")
+            await backend.save_step(held, "email", b'"requested"')
+            await backend.release(held, 0.0)
+
+        self.on(self.old, recorded)
+        return held
+
     def statuses(self, app: TinyJobs) -> dict[str, str]:
         return {
             job.id: job.status.value for job in app.jobs(limit=500).items if job.task == ADD
@@ -115,7 +131,7 @@ def forget_postgres(prefix: str) -> None:
     import psycopg
 
     with psycopg.connect(POSTGRES_URL, autocommit=True) as connection:
-        for table in ("executions", "jobs", "schedules", "meta", "ran"):
+        for table in ("steps", "executions", "jobs", "schedules", "meta", "ran"):
             connection.execute(f'DROP TABLE IF EXISTS "{prefix}_{table}" CASCADE')
 
 
@@ -152,6 +168,64 @@ class MoveCases:
         self.assertEqual(self.new.get(later.id).status, JobStatus.QUEUED)
         again = self.add(5, 6, key="once")
         self.assertNotEqual(again.id, later.id)
+
+    def test_a_job_moves_with_the_steps_it_recorded(self):
+        job = self.halfway(1, 2)
+        before = self.old.steps(job.id)
+
+        report = self.move()
+
+        self.assertTrue(report.ok, report.lines())
+        moved = self.new.steps(job.id)
+        self.assertEqual(moved, before)
+        self.assertEqual(
+            [(step.name, step.done, step.value) for step in moved],
+            [("fetch", True, b'"profile"'), ("email", False, b'"requested"')],
+        )
+        self.assertEqual(self.old.steps(job.id), [])
+
+    def test_a_run_again_leaves_the_steps_the_new_store_recorded_since(self):
+        job = self.halfway(1, 2)
+        with (
+            mock.patch.object(Move, "_take", side_effect=RuntimeError("the lights went out")),
+            mock.patch.object(moving, "STEPS_HEAD_START_SECONDS", 0.0),
+            self.assertRaises(RuntimeError),
+        ):
+            self.move()
+        backend = self.new.backend
+
+        async def finished_there():
+            [held] = await backend.claim(
+                worker_id="host/1/new", queues=["default"], limit=1, lease_seconds=30
+            )
+            await backend.start_step(held, "email")
+            await backend.save_step(held, "email", b'"sent"', True)
+            await backend.release(held, 0.0)
+
+        self.on(self.new, finished_there)
+
+        self.move()
+
+        email = {step.name: step for step in self.new.steps(job.id)}["email"]
+        self.assertEqual((email.done, email.value, email.starts), (True, b'"sent"', 2))
+
+    def test_a_job_with_steps_is_not_due_in_the_new_store_until_they_are_copied(self):
+        job = self.halfway(1, 2)
+        self.new.counts()
+        copy, due = self.new.backend.copy_steps, []
+
+        async def copying(steps):
+            due.extend(await self.new.backend.claim(
+                worker_id="host/1/early", queues=["default"], limit=10, lease_seconds=30
+            ))
+            await copy(steps)
+
+        with mock.patch.object(self.new.backend, "copy_steps", copying):
+            report = self.move()
+
+        self.assertTrue(report.ok, report.lines())
+        self.assertEqual(due, [])
+        self.assertGreater(self.new.get(job.id).run_at, self.old.clock.now())
 
     def test_a_chain_moves_whole_and_runs_in_its_order(self):
         first = self.add(1, 1)
@@ -708,6 +782,20 @@ class SQLiteToSQLiteTests(MoveCases, Stores):
         self.assertEqual(self.statuses(self.old), {first.id: "queued", second.id: "waiting"})
         self.assertIn("2 job(s) left: they run after another job", "\n".join(report.lines()))
         self.assertEqual(report.lines()[-1], "2 job(s) left to run in the old store")
+
+    def test_a_job_with_steps_stays_when_the_new_store_keeps_none(self):
+        job = self.halfway(1, 1)
+        lone = self.add(3, 3)
+        self.new.counts()
+        limited = replace(self.new.backend.capabilities, steps=False)
+
+        with mock.patch.object(self.new.backend, "capabilities", limited):
+            report = self.move()
+
+        self.assertFalse(report.ok)
+        self.assertEqual(report.unsupported, {NEEDS_STEPS: 1})
+        self.assertEqual(self.statuses(self.new), {lone.id: "queued"})
+        self.assertEqual(len(self.old.steps(job.id)), 2)
 
     def test_families_keep_parents_before_children_and_groups_keep_families_whole(self):
         plan = {"a": None, "b": "a", "c": "b", "d": "a", "e": None, "f": "gone", "g": "f"}

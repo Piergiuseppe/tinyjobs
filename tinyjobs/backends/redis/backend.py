@@ -40,6 +40,7 @@ from ...models import (
     QueueStats,
     ScheduleState,
     Stats,
+    Step,
 )
 from ...retention import RetentionPolicy
 from ...status import ExecutionStatus, JobStatus
@@ -54,6 +55,8 @@ from .records import (
     jobs_to_arguments,
     number,
     schedule_from,
+    step_to_arguments,
+    steps_from,
 )
 from .scripts import Scripts, acquired as _acquire, borrowed
 from .tokens import claim_token
@@ -61,7 +64,7 @@ from .tokens import claim_token
 DEFAULT_PREFIX = "tinyjobs"
 DEFAULT_MAX_CONNECTIONS = 100
 DEFAULT_POOL_TIMEOUT = 20.0
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 COMPATIBLE_SINCE = 4
 ENQUEUE_BATCH = 100
 LIST_CHUNK = 200
@@ -69,6 +72,8 @@ CLOCK_SECONDS = 5.0
 SPARE_CONNECTIONS = 2
 SETTLE_BATCH = 100
 RELEASE_BATCH = 100
+STEP_BATCH = 100
+SWEEP_BATCH = 500
 CLOSED_MESSAGE = "the redis backend was closed"
 EXISTING = "existing"
 CLOSE_SECONDS = 0.5
@@ -97,6 +102,7 @@ class RedisBackend(BaseBackend):
         loop_bound=True,
         limits=True,
         after=True,
+        steps=True,
     )
 
     def __init__(
@@ -437,6 +443,44 @@ class RedisBackend(BaseBackend):
             for claim in sorted(raw, key=int)
         ]
 
+    async def steps(self, job_id: str) -> list[Step]:
+        return steps_from(job_id, await self._client.hgetall(self._keys("steps", job_id)))
+
+    async def start_step(self, job: Job, name: str) -> bool:
+        return bool(
+            await self._run("start_step", job.id, job.worker_id or "", job.claims, name)
+        )
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        return bool(
+            await self._run(
+                "save_step",
+                job.id,
+                job.worker_id or "",
+                job.claims,
+                name,
+                "1" if done else "0",
+                "0" if value is None else "1",
+                value or b"",
+            )
+        )
+
+    async def copy_steps(self, steps: Sequence[Step]) -> None:
+        for start in range(0, len(steps), STEP_BATCH):
+            arguments = [
+                argument
+                for step in steps[start : start + STEP_BATCH]
+                for argument in step_to_arguments(step)
+            ]
+            await self._run("copy_steps", *arguments)
+
+    async def _sweep_steps(self, now: float, most: int) -> None:
+        for _ in range(0, most, SWEEP_BATCH):
+            if await self._script("sweep_steps", now, number(now), SWEEP_BATCH) < SWEEP_BATCH:
+                return
+
     async def reap_expired(self) -> int:
         return await self._run("reap", LEASE_EXPIRED_MESSAGE)
 
@@ -478,11 +522,13 @@ class RedisBackend(BaseBackend):
 
     async def purge(self, policy: RetentionPolicy, now: float) -> int | None:
         if not policy.enabled:
+            await self._sweep_steps(now, policy.maximum_per_sweep)
             return None
         if not await self._script(
             "claim_sweep", now, number(now - policy.interval)
         ):
             return None
+        await self._sweep_steps(now, policy.maximum_per_sweep)
         removed = 0
         for status, cutoff in policy.horizons(now).items():
             while removed < policy.maximum_per_sweep:

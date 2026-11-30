@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Mapping, Sequence
 
-from ...models import Execution, Job, ScheduleState
+from ...models import Execution, Job, ScheduleState, Step
 from ...status import ExecutionStatus, JobStatus
 
 JOB_COLUMNS = (
@@ -133,6 +133,19 @@ def execution_from_row(row: Mapping[str, Any]) -> Execution:
         error_type=row["error_type"],
         traceback=row["traceback"],
         claim=row["claim"],
+    )
+
+
+def step_from_row(row: Mapping[str, Any]) -> Step:
+    return Step(
+        job_id=row["job_id"],
+        name=row["name"],
+        done=row["done"],
+        starts=row["starts"],
+        claim=row["claim"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        value=None if row["value"] is None else bytes(row["value"]),
     )
 
 

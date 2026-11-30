@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import argparse
 
+from ...models import Job, Step
 from ...status import JobStatus
+from ...steps import step_status
 from ..formatting import format_duration, format_timestamp, render_table, shorten
 from .base import Command
 
+STEP_HEADERS = ("STEP", "STATUS", "STARTS", "FIRST STARTED", "DONE")
 LIST_HEADERS = ("ID", "TASK", "STATUS", "QUEUE", "ATT", "CREATED")
 
 
@@ -96,7 +99,24 @@ class JobsCommand(Command):
                 f"{format_duration(execution.duration):>8}  "
                 f"{execution.worker_id}  {execution.error_type or ''}"
             )
+        self._show_steps(job, app.steps(job.id))
         return 0
+
+    def _show_steps(self, job: Job, steps: list[Step]) -> None:
+        if not steps:
+            return
+        print("\nsteps")
+        rows = [
+            (
+                step.name,
+                step_status(job, step),
+                str(step.starts),
+                format_timestamp(step.started_at),
+                format_timestamp(step.finished_at),
+            )
+            for step in steps
+        ]
+        print(render_table(STEP_HEADERS, rows))
 
     def _retry(self, app, args: argparse.Namespace) -> int:
         if not app.retry(args.job_id):
