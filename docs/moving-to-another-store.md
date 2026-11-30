@@ -49,7 +49,10 @@ gone, so run the command then.
 ## What moves
 
 Every job that is queued, scheduled for later, held by a limit or waiting for another job, with
-its id, arguments, queue, priority, time to run, attempts already used and deduplication key. A
+its id, arguments, queue, priority, time to run, attempts already used, deduplication key and
+the [steps](steps.md) it has recorded, so a job that was halfway resumes where it was; such a
+job becomes due five seconds after its copy, so that its steps are there before a worker of the
+new store takes it. A
 job held by a limit arrives queued, and the workers of the new store hold it again if the limit
 says so. A chain of jobs sent with `after=` moves whole, and its jobs run in their order in the
 new store. A job that meets its deduplication key already held in the new store is not sent, and
@@ -67,7 +70,7 @@ store:
   the command exits 1.
 - A job that needs what the new store lacks. The three stores of tinyjobs take everything; one
   written by someone else may not keep jobs waiting for another, deduplication keys or jobs
-  scheduled for later, or may cap the size of a job. Such jobs stay, the command says how many
+  scheduled for later or steps, or may cap the size of a job. Such jobs stay, the command says how many
   and why, and it exits 1 on every run until they are dealt with.
 - Schedules and their pause state. The new store starts from the schedules its workers declare.
 
@@ -83,7 +86,9 @@ A job runs in both stores in two cases. A worker still running on the old store 
 between the copy and the delete, which are a few hundred jobs apart: the delete is refused, the
 job goes on running there, and the command names it. If that worker fails the job and returns
 it to the queue before the delete, the delete goes through and the command has nothing to
-name: the copy runs, with the attempts the job had used when it was read.
+name: the copy runs, with the attempts the job had used and the [steps](steps.md) it had
+recorded when it was read, so a step that worker finished in between runs again there, not marked
+as interrupted. With no worker left on the old store, as in the steps above, neither happens.
 
 ```text
 100 job(s) were started by a worker of the old store (redis) while they moved, and run in both

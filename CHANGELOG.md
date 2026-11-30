@@ -5,6 +5,37 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.21.0 - unreleased
+
+### Added
+- [Steps](https://tinyjobs.readthedocs.io/en/latest/steps/): `step(name, function, *args)`, and
+  `await astep(...)` in an async task, call a function inside a job and record what it returned
+  with the job, so a retry gets the recorded value instead of calling it again. A step that an
+  earlier attempt started and did not finish runs again and is told so: `current_step.get()` has
+  `interrupted`, a `key` that is the same on every attempt, and `save()` for progress the next
+  attempt finds in `saved`. A step of a job that was cancelled or taken back raises
+  `JobLostError` instead of running. On SQLite, Postgres and Redis, in async, threaded and
+  isolated tasks, in eager mode and in `django.tasks`.
+- `app.steps(job_id)` and `app.asteps(job_id)` list a job's steps; `tinyjobs jobs show` prints
+  them and the dashboard shows them on the job's page. `tinyjobs move` carries them.
+
+### Changed
+- For backend authors: the protocol has four new methods, `steps`, `start_step`, `save_step` and
+  `copy_steps`, behind the new `steps` capability. `BaseBackend` lists no steps and refuses the
+  writes, so a store without them keeps working, and a task that calls `step` on it fails.
+
+### Upgrading
+- The first 0.21 process to open a store adds the steps to it: schema version 7 on SQLite, 4 on
+  Postgres, 5 on Redis. Nothing has to stop: 0.20 processes keep working on the upgraded store.
+  Deploy the tasks that call `step` once every worker runs 0.21, since a 0.20 worker cannot
+  import it. On Postgres the new table refers to the jobs table, which takes a brief lock on it:
+  behind a transaction that has written jobs and stays open, the first 0.21 process waits up to
+  five seconds, three times, before it gives up, and while it waits the writes of the other
+  processes to that table wait behind it. On Redis, a 0.20 process that deletes a job
+  leaves its steps for the retention sweep of a 0.21 worker; with retention off, run
+  `tinyjobs purge` after the last 0.20 process has gone: it prunes no job and drops those steps,
+  up to `maximum_per_sweep` jobs a run.
+
 ## 0.20.0 - 2026-11-19
 
 ### Added

@@ -18,6 +18,7 @@ nav:
   - Get started:
       - Introduction: index.md
       - Jobs: jobs.md
+      - Steps: steps.md
       - Retention: keeping-the-database-from-growing-forever.md
       - Cron: cron.md
       - Limits: limits.md
