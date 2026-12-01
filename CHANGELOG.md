@@ -24,6 +24,12 @@ versions are the `SCHEMA_VERSION` of each backend.
   `enqueue_stepped`, behind the new `steps` capability. `BaseBackend` lists no steps and refuses the
   writes, so a store without them keeps working, and a task that calls `step` on it fails.
 
+### Fixed
+- A task that raises `asyncio.CancelledError` when nothing cancelled its attempt, as one that
+  awaits a task it has cancelled does, fails its job once with that error. A worker used to take
+  it for its own shutdown and hand the job back, so the job ran again at once, past its
+  `max_attempts` and without end, and `app.drain()` stopped its event loop for good.
+
 ### Upgrading
 - The first 0.21 process to open a store adds the steps to it: schema version 7 on SQLite, 4 on
   Postgres, 5 on Redis. Nothing has to stop: 0.20 processes keep working on the upgraded store.
