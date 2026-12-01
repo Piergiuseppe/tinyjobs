@@ -819,6 +819,20 @@ class SQLiteToSQLiteTests(MoveCases, Stores):
             )
         self.assertEqual(_groups([]), [])
 
+    def test_a_store_that_keeps_no_steps_is_not_asked_for_them_when_its_jobs_move(self):
+        job = self.halfway(1, 2)
+        self.old.counts()
+        limited = replace(self.old.backend.capabilities, steps=False)
+
+        with (
+            mock.patch.object(self.old.backend, "capabilities", limited),
+            mock.patch.object(self.old.backend, "steps", side_effect=AttributeError("steps")),
+        ):
+            report = self.move()
+
+        self.assertTrue(report.ok, report.lines())
+        self.assertEqual((self.new.get(job.id).id, self.new.steps(job.id)), (job.id, []))
+
 
 SECRETS = (
     "postgresql://me:hunter2@db/jobs",

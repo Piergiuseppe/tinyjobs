@@ -20,6 +20,7 @@ from tinyjobs import (
     Step,
     StepError,
     TinyJobs,
+    UnencodableResult,
     UnsupportedCapabilityError,
     astep,
     current_job,
@@ -316,6 +317,51 @@ class InterruptedStepTests(StepTestCase):
                 runs = await self.app.aexecutions(job.id)
                 self.assertEqual([run.error_type for run in runs], ["Frozen", "Frozen"])
 
+    async def test_a_step_whose_value_could_not_be_recorded_saves_nothing_more(self):
+        kept: list[RunningStep] = []
+
+        def fetch():
+            kept.append(current_step.get())
+            return object()
+
+        @self.app.task
+        def handler():
+            try:
+                step("fetch", fetch)
+            except UnencodableResult:
+                kept[0].save(1)
+
+        status, steps = await self.ran(handler)
+
+        self.assertIs(status, JobStatus.FAILED)
+        self.assertEqual((steps["fetch"].done, steps["fetch"].value), (False, None))
+
+    async def test_only_the_steps_of_the_claim_that_holds_the_job_are_running(self):
+        reached, resume = asyncio.Event(), asyncio.Event()
+
+        async def wait_here():
+            reached.set()
+            await resume.wait()
+
+        @self.app.task(**RETRYING)
+        async def handler():
+            if current_job.get().attempts == 1:
+                await astep("draft", self.fail_first_attempt)
+            await astep("email", wait_here)
+
+        job = await handler.aenqueue()
+        worker = self.make_worker()
+        runner = asyncio.create_task(worker.start())
+        await asyncio.wait_for(reached.wait(), 10)
+        held = await self.app.aget(job.id)
+        listed = await self.app.asteps(job.id)
+        shown = {found.name: steps.step_status(held, found) for found in listed}
+        resume.set()
+        worker.stop()
+        await asyncio.wait_for(runner, 10)
+
+        self.assertEqual(shown, {"draft": "interrupted", "email": "running"})
+
 
 class NamedStepTests(StepTestCase):
     async def test_a_step_inside_a_step_is_named_after_both(self):
@@ -458,6 +504,15 @@ class NamedStepTests(StepTestCase):
         await self.ran(handler)
 
         self.assertEqual((len(refused), self.calls), (1, []))
+
+    async def test_a_name_of_two_hundred_characters_is_kept(self):
+        @self.app.task
+        def handler():
+            step("x" * 200, self.calls.append, 1)
+
+        _, steps = await self.ran(handler)
+
+        self.assertEqual((self.calls, list(steps)), ([1], ["x" * 200]))
 
 
 class MisuseTests(StepTestCase):
@@ -630,6 +685,43 @@ class UnrecordableValueTests(StepTestCase):
         self.assertEqual((status, self.calls), (JobStatus.SUCCESS, ["sent"]))
         self.assertEqual((steps["email"].done, failures), (True, []))
 
+    async def test_a_value_exactly_at_the_result_cap_is_recorded(self):
+        await self.app.aclose()
+        self.app = TinyJobs(self.app.url, max_result_bytes=12)
+
+        @self.app.task(store_result=True)
+        def handler():
+            return step("fetch", lambda: "x" * 10)
+
+        status, steps = await self.ran(handler)
+
+        self.assertIs(status, JobStatus.SUCCESS)
+        self.assertEqual((steps["fetch"].done, steps["fetch"].value), (True, b'"xxxxxxxxxx"'))
+
+    async def test_a_store_that_times_out_for_a_moment_still_records_the_step(self):
+        await self.app.ensure_connected()
+        inner = self.app.backend._inner
+        save, failures = inner.save_step, [TimeoutError("no answer in time")] * 2
+
+        async def slow(*args):
+            if failures:
+                raise failures.pop()
+            return await save(*args)
+
+        @self.app.task(**RETRYING)
+        def handler():
+            step("email", self.calls.append, "sent")
+
+        with (
+            mock.patch.object(inner, "save_step", slow),
+            mock.patch.object(stepping, "WRITE_RETRY_SECONDS", (0.0,) * 5),
+            self.assertLogs("tinyjobs.worker", "WARNING"),
+        ):
+            status, steps = await self.ran(handler)
+
+        self.assertEqual((status, self.calls), (JobStatus.SUCCESS, ["sent"]))
+        self.assertEqual((steps["email"].done, failures), (True, []))
+
 
 class LostJobTests(StepTestCase):
     async def held(self, handler):
@@ -765,6 +857,54 @@ class LostJobTests(StepTestCase):
         [step_kept] = await self.app.asteps(job.id)
         self.assertIn("step 'import' did not save its progress", self.calls[0])
         self.assertIsNone(step_kept.value)
+
+    async def test_once_a_save_is_refused_every_later_step_is_refused_without_asking_again(self):
+        async def push():
+            await self.pause()
+            await current_step.get().asave(500)
+
+        @self.app.task
+        async def handler():
+            try:
+                await astep("import", push)
+            except JobLostError:
+                self.calls.append("lost import")
+            try:
+                await astep("email", self.calls.append, "sent")
+            except JobLostError:
+                self.calls.append("lost email")
+            finally:
+                self.finished.set()
+
+        job, worker, runner = await self.held(handler)
+        await self.app.acancel(job.id)
+        with mock.patch.object(self.app.backend, "start_step") as start:
+            await self.ended(worker, runner)
+
+        self.assertEqual(self.calls, ["lost import", "lost email"])
+        start.assert_not_called()
+
+    async def test_a_context_kept_from_an_attempt_that_lost_the_job_is_refused_for_the_loss(self):
+        kept = []
+
+        @self.app.task
+        async def handler():
+            kept.append(contextvars.copy_context())
+            try:
+                await astep("fetch", self.pause)
+            except JobLostError:
+                pass
+            finally:
+                self.finished.set()
+
+        job, worker, runner = await self.held(handler)
+        await self.app.acancel(job.id)
+        await self.ended(worker, runner)
+        with self.assertRaises(JobLostError) as refused:
+            await asyncio.to_thread(kept[0].run, step, "late", self.calls.append, 1)
+
+        self.assertEqual(self.calls, [])
+        self.assertIn("step 'fetch' ran and its result was not recorded", str(refused.exception))
 
 
 class HandedBackStepTests(StepTestCase):
@@ -1026,3 +1166,21 @@ class StoredStepTests(StepTestCase):
         with sqlite3.connect(database) as connection:
             left = connection.execute("SELECT count(*) FROM tinyjobs_steps").fetchone()[0]
         self.assertEqual((left, await self.app.aget(job.id)), (0, None))
+
+    async def test_a_step_whose_read_failed_can_be_called_again_by_its_name(self):
+        @self.app.task(store_result=True)
+        async def handler():
+            try:
+                await astep("fetch", lambda: 1)
+            except ConnectionError:
+                pass
+            return await astep("fetch", lambda: 2)
+
+        await self.app.ensure_connected()
+        inner = self.app.backend._inner
+        failing = mock.AsyncMock(side_effect=[ConnectionError("gone"), []])
+        with mock.patch.object(inner, "steps", failing):
+            job = await handler.aenqueue()
+            await self.app.adrain()
+
+        self.assertEqual((await self.app.aget(job.id)).result(), 2)
