@@ -27,6 +27,7 @@ NOT_STARTED = "was not started"
 NOT_RECORDED = "ran and its result was not recorded"
 NOT_SAVED = "did not save its progress"
 
+UNENCODABLE_MESSAGE = "the value of step {name!r} cannot be recorded: {reason}"
 TOO_LARGE_MESSAGE = (
     "the value of step {name!r} is {size} bytes, over max_result_bytes={cap}; "
     "store it elsewhere and keep a key to it"
@@ -81,7 +82,8 @@ class StepService:
         try:
             encoded = self._serialization.encode_result(value, job.codec)
         except Exception as error:
-            raise UnencodableResult(error_message(error) or type(error).__name__) from error
+            reason = error_message(error) or type(error).__name__
+            raise UnencodableResult(UNENCODABLE_MESSAGE.format(name=name, reason=reason)) from error
         cap = self._max_result_bytes
         if cap is not None and len(encoded) > cap:
             raise ResultTooLarge(TOO_LARGE_MESSAGE.format(name=name, size=len(encoded), cap=cap))

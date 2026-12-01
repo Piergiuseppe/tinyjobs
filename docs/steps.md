@@ -147,7 +147,9 @@ thread its starter's context, which free-threaded 3.14 does by default and other
 of your own that outlives the job keeps, on those builds, the context of the job that first
 started its threads: submit each call with `pool.submit(contextvars.copy_context().run, work)`.
 A step called for an attempt that has ended raises `JobLostError`. Where no job is known,
-`step` raises `StepError` rather than running the function unrecorded. To test a task with
+`step` raises `StepError` rather than running the function unrecorded. Steps belong in the task
+and the functions it calls, not in the `on_job_*` hooks: a hook that runs after the job has
+ended can record nothing. To test a task with
 steps, run it through an [eager or in-memory app](testing-your-tasks.md). The job process of an
 isolated task has a store of its own on `memory://`, so isolated steps need a file or a server.
 

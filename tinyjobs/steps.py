@@ -41,6 +41,10 @@ ASYNC_FUNCTION_MESSAGE = (
     "step {name!r} was given an async function, which step() cannot await; "
     "use await astep() from an async task"
 )
+NOT_A_FUNCTION_MESSAGE = (
+    "step {name!r} was given a value of type {given}, which cannot be called: pass the function and its "
+    "arguments apart, step(name, send, user), not what send(user) returned"
+)
 NO_STEP_MESSAGE = "no step of the running job is being run here"
 ENDED_MESSAGE = "step {name!r} has ended, so it saves nothing more"
 NESTING_MESSAGE = (
@@ -225,7 +229,7 @@ class attempting:
 
 
 def step(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-    ledger, name = _entering(name)
+    ledger, name = _entering(name, function)
     if inspect.iscoroutinefunction(function):
         raise StepError(ASYNC_FUNCTION_MESSAGE.format(name=name))
     run = partial(ledger.app.run_sync, name="step", async_name="astep")
@@ -238,7 +242,7 @@ def step(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) 
 
 
 async def astep(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-    ledger, name = _entering(name)
+    ledger, name = _entering(name, function)
     entry = await ledger.entered(name)
     if entry.running is None:
         return entry.value
@@ -249,10 +253,12 @@ async def astep(name: str, function: Callable[..., Any], /, *args: Any, **kwargs
     return await ledger.finished(entry.running, result)
 
 
-def _entering(name: str) -> tuple[StepLedger, str]:
+def _entering(name: str, function: Any) -> tuple[StepLedger, str]:
     ledger = attempt_steps.get(None)
     if ledger is None:
         raise StepError(OUTSIDE_MESSAGE.format(name=name))
+    if not callable(function):
+        raise StepError(NOT_A_FUNCTION_MESSAGE.format(name=name, given=type(function).__name__))
     own, around = _own(name), step_of_this_attempt()
     return ledger, own if around is None else _named(f"{around.name}{NESTING}{own}")
 

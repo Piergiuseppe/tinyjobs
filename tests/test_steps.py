@@ -591,6 +591,23 @@ class MisuseTests(StepTestCase):
 
         self.assertEqual((status, steps, self.calls), (JobStatus.FAILED, {}, []))
 
+    async def test_a_step_given_what_a_call_returned_is_refused_before_recording_anything(self):
+        refused = []
+
+        @self.app.task
+        async def handler():
+            for call in (step, astep):
+                try:
+                    made = call("send", {"sent": True})
+                    await made
+                except StepError as error:
+                    refused.append(str(error))
+
+        _, steps = await self.ran(handler)
+
+        self.assertEqual((len(refused), steps), (2, {}))
+        self.assertIn("step 'send' was given a value of type dict", refused[0])
+
     async def test_step_inside_an_async_task_names_astep(self):
         @self.app.task
         async def handler():
@@ -652,6 +669,17 @@ class UnrecordableValueTests(StepTestCase):
 
         self.assertEqual((status, self.calls), (JobStatus.FAILED, ["ran"]))
         self.assertEqual((steps["fetch"].done, steps["fetch"].starts), (False, 1))
+
+    async def test_a_value_the_codec_cannot_encode_is_reported_with_the_name_of_its_step(self):
+        @self.app.task
+        def handler():
+            step("fetch", object)
+
+        job = await handler.aenqueue()
+        await self.app.adrain()
+
+        failed = await self.app.aget(job.id)
+        self.assertIn("the value of step 'fetch' cannot be recorded", failed.last_error)
 
     async def test_a_value_over_the_result_cap_fails_the_job_without_a_retry(self):
         await self.app.aclose()
