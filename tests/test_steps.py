@@ -297,6 +297,17 @@ class InterruptedStepTests(StepTestCase):
 
         self.assertEqual(self.calls, [None])
 
+    async def test_asking_for_the_current_step_outside_one_is_a_lookup_error(self):
+        @self.app.task
+        def handler():
+            try:
+                current_step.get()
+            except LookupError as nowhere:
+                self.calls.append(str(nowhere))
+
+        await self.ran(handler)
+
+        self.assertEqual(self.calls, ["no step of the running job is being run here"])
 
     async def test_an_exception_that_refuses_new_attributes_passes_through_a_step_as_it_is(self):
         from tests.isolated import Frozen, raise_frozen
@@ -606,7 +617,6 @@ class MisuseTests(StepTestCase):
         self.assertEqual(self.calls, [])
         self.assertIn(UnsupportedCapabilityError.__name__, failed.last_error)
 
-
     async def test_a_step_inside_a_transaction_the_thread_holds_is_refused_at_once(self):
         @self.app.task
         def handler():
@@ -619,7 +629,6 @@ class MisuseTests(StepTestCase):
         failed = await self.app.aget(job.id)
         self.assertEqual((failed.status, self.calls), (JobStatus.FAILED, []))
         self.assertIn("RuntimeError", failed.last_error)
-
 
     async def test_a_store_that_keeps_no_steps_is_not_asked_to_list_them(self):
         await self.app.ensure_connected()
