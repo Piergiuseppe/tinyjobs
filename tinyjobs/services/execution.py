@@ -83,11 +83,9 @@ class ExecutionService:
             payload = self._serialization.decode_payload(job)
             result = await executors.resolve(task).execute(task, payload, job=job)
             encoded = self._lifecycle.encode_result(job, task, result)
-        except (ExecutorClosedError, ForcedInterrupt):
+        except (asyncio.CancelledError, ExecutorClosedError, ForcedInterrupt):
             raise
         except BaseException as error:
-            if _cancelled_from_outside(error):
-                raise
             duration = self._clock.monotonic() - started
             if settling is not None:
                 settling()
@@ -114,10 +112,3 @@ class ExecutionService:
             return Attempt(recorded=False, duration=duration)
         await self._hooks.succeeded(job, result, duration)
         return Attempt(duration=duration)
-
-
-def _cancelled_from_outside(error: BaseException) -> bool:
-    if not isinstance(error, asyncio.CancelledError):
-        return False
-    running = asyncio.current_task()
-    return running is None or bool(running.cancelling())

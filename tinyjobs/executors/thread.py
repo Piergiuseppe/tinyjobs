@@ -18,7 +18,7 @@ from ..logs import job_fields
 from ..models import Job, JobPayload
 from ..runtime import fresh_thread
 from ..sheltered import landing, sheltered
-from .base import Executor
+from .base import Executor, cancelled_itself
 
 if TYPE_CHECKING:
     from ..task import Task
@@ -55,7 +55,7 @@ class ThreadExecutor(Executor):
     async def execute(self, task: "Task", payload: JobPayload, *, job: Job | None = None) -> Any:
         loop = asyncio.get_running_loop()
         owner = asyncio.current_task()
-        call = partial(copy_context().run, task.function, *payload.args, **payload.kwargs)
+        call = partial(copy_context().run, _called, task, payload)
         started: asyncio.Future[float] | None = None
         if task.timeout is not None:
             started = loop.create_future()
@@ -232,6 +232,13 @@ class _Threads:
         for item in pending:
             if item is not None:
                 item[0].cancel()
+
+
+def _called(task: "Task", payload: JobPayload) -> Any:
+    try:
+        return task.function(*payload.args, **payload.kwargs)
+    except asyncio.CancelledError as cancelled:
+        raise cancelled_itself(task) from cancelled
 
 
 def _started(loop: asyncio.AbstractEventLoop, started: asyncio.Future, call: Any) -> Any:

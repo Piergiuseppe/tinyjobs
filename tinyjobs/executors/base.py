@@ -17,3 +17,13 @@ class Executor(ABC):
 
     def shutdown(self) -> None:
         return None
+
+
+CANCELLED_ITSELF_MESSAGE = (
+    "{name} raised asyncio.CancelledError while nothing was cancelling its attempt, as a "
+    "task that awaits a task it has cancelled does"
+)
+
+
+def cancelled_itself(task: "Task") -> RuntimeError:
+    return RuntimeError(CANCELLED_ITSELF_MESSAGE.format(name=task.name))

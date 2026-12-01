@@ -592,6 +592,20 @@ class SignalTests(IsolatedTestCase):
             os.kill(pid, 0)
 
 
+    async def test_a_stop_cut_short_by_an_error_does_not_fail_the_job_it_was_running(self):
+        job = await self.send(isolated.sleep_then_pid, 30)
+        worker = self.make_worker(processes=1, shutdown_timeout=1.5)
+        runner = asyncio.create_task(worker.start())
+        await self.first_child_pid(worker)
+
+        with mock.patch.object(worker, "_until", side_effect=OSError("interrupted")):
+            worker.stop()
+            with self.assertRaises(OSError):
+                await asyncio.wait_for(runner, 10)
+
+        stored = await self.app.aget(job.id)
+        self.assertEqual((stored.status, stored.last_error), (JobStatus.RUNNING, None))
+
 class DeclarationTests(WorkerTestCase):
     def test_an_async_task_cannot_be_isolated(self):
         with self.assertRaisesRegex(ConfigurationError, "async def"):

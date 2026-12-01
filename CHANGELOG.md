@@ -26,7 +26,7 @@ versions are the `SCHEMA_VERSION` of each backend.
 
 ### Fixed
 - A task that raises `asyncio.CancelledError` when nothing cancelled its attempt, as one that
-  awaits a task it has cancelled does, fails its job once with that error. A worker used to take
+  awaits a task it has cancelled does, fails that attempt with a `RuntimeError` naming the task, and is retried as any error is. A worker used to take
   it for its own shutdown and hand the job back, so the job ran again at once, past its
   `max_attempts` and without end, and `app.drain()` stopped its event loop for good.
 
