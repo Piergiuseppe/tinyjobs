@@ -102,6 +102,27 @@ any other retry. Step values stay in the store for as long as their job does, wh
 result, not its steps. Return identifiers and what the next step needs, not whole documents or
 personal data you would not keep in the queue.
 
+## A transaction of your own
+
+A step is recorded on the queue's own connection and commits at once, whatever transaction the
+task has open. A step called inside `transaction.atomic()`, or any transaction of yours, stays
+recorded when that transaction rolls back: the retry gets the id of a row that was never
+committed, and the function is not called again. Open the transaction inside the step's function,
+so that it has committed when the step is recorded:
+
+```python
+def create_order(cart_id: int) -> int:
+    with transaction.atomic():
+        return Order.objects.create(cart_id=cart_id).id
+
+
+order_id = step("order", create_order, cart_id)
+```
+
+With the queue in the same SQLite file as your tables, a step called while the task holds a
+write transaction on that file waits for a lock its own task holds, and fails with
+`DatabaseBusyError`.
+
 ## When the job is no longer this attempt's
 
 Every write of a step is accepted only while this attempt still holds the job. Once the job was
