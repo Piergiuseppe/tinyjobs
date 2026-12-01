@@ -28,10 +28,12 @@ its default snapshots lost the whole queue; with `appendonly yes` the same crash
 the jobs that were running came back once their leases expired. A restart, graceful or not, is
 otherwise harmless: workers log the outage, back off, and carry on.
 
-With `appendonly yes` Redis syncs its file once a second, `appendfsync everysec`, and a crash of
-Redis can lose the writes it acknowledged in the second or two before, an enqueue among them:
-killed every few seconds under load, [steps](steps.md) that had finished ran again. With
-`appendfsync always` the same kills lost nothing; it costs a sync on every write.
+With `appendonly yes` Redis syncs its file once a second, `appendfsync everysec`, so what it
+acknowledged in the second or two before the machine goes down can be lost, an enqueue among
+them, and a [step](steps.md) that had finished runs again. Redis alone killed with `SIGKILL`
+every few seconds under load lost nothing on Linux, and lost such writes in Docker Desktop on
+macOS. With `appendfsync always` the same kills lost nothing there either; it costs a sync on
+every write.
 
 Worth knowing: a job costs about 1 KB of Redis memory, retention prunes it like on SQLite, and a job
 cannot join your database's transaction. All keys share one hash slot (`{prefix}`), so it runs on a
