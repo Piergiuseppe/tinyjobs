@@ -33,7 +33,7 @@ NAMES = (
     "history",
     "start_step",
     "save_step",
-    "copy_steps",
+    "enqueue_stepped",
     "sweep_steps",
 )
 

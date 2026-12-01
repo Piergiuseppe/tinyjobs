@@ -105,10 +105,15 @@ personal data you would not keep in the queue.
 ## When the job is no longer this attempt's
 
 Every write of a step is accepted only while this attempt still holds the job. Once the job was
-cancelled, or its lease ended and it went back to the queue, the next step raises `JobLostError`
-instead of running, and so does every step after it. A cancelled job therefore stops at its next
-step, and an attempt that outlived its lease does not run its steps beside the attempt that
-replaced it. Let `JobLostError` end the task rather than catching it.
+cancelled, or its lease ended and it went back to the queue, the next step that has to run raises
+`JobLostError` instead of running, and so does every step after it. A cancelled job therefore
+stops at the next step it would run, and an attempt that outlived its lease does not run its steps
+beside the attempt that replaced it. Let `JobLostError` end the task rather than catching it.
+
+A step that is already recorded writes nothing, so it is not refused: an attempt that lost the job
+still gets its recorded value, the one the attempt that replaced it may have just stored, and goes
+on to the code after it. Code outside a step runs in an attempt that lost its job as it always
+has; put in a step what must not run twice.
 
 ## Where it works
 

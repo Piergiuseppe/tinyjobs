@@ -53,6 +53,7 @@ from .records import (
     job_to_row,
     schedule_from_row,
     step_from_row,
+    step_to_row,
 )
 from .schema import (
     ADDED_COLUMNS,
@@ -369,8 +370,8 @@ class SQLiteBackend(BaseBackend):
     ) -> bool:
         return await self._call(self._save_step_sync, job, name, value, done)
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None:
-        await self._call(self._copy_steps_sync, steps)
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
+        return await self._call(self._enqueue_stepped_sync, job, steps)
 
     async def reap_expired(self) -> int:
         return await self._call(self._reap_expired_sync)
@@ -958,24 +959,14 @@ class SQLiteBackend(BaseBackend):
             )
         return cursor.rowcount == 1
 
-    def _copy_steps_sync(self, steps: Sequence[Step]) -> None:
+    def _enqueue_stepped_sync(self, job: Job, steps: Sequence[Step]) -> Job:
         with self._connections.write() as connection:
-            connection.executemany(
-                self._queries.copy_step,
-                [
-                    (
-                        step.name,
-                        step.done,
-                        step.starts,
-                        step.claim,
-                        step.started_at,
-                        step.finished_at,
-                        step.value,
-                        step.job_id,
-                    )
-                    for step in steps
-                ],
-            )
+            stored = self._insert(connection, job)
+            if stored.id == job.id:
+                connection.executemany(
+                    self._queries.copy_step, [step_to_row(step, job.id) for step in steps]
+                )
+            return stored
 
     def _reap_expired_sync(self) -> int:
         now = self._clock.now()

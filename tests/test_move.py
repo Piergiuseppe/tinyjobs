@@ -15,7 +15,7 @@ from dataclasses import replace
 from threading import Event
 from unittest import mock
 
-from tinyjobs import TinyJobs, moving
+from tinyjobs import TinyJobs
 from tinyjobs.cli.main import main
 from tinyjobs.exceptions import ConfigurationError, JobNotFoundError
 from tinyjobs.ids import new_job_id
@@ -94,8 +94,8 @@ class Stores(unittest.TestCase):
             worker_id="host/1/test", queues=["default"], limit=10, lease_seconds=lease
         ))
 
-    def halfway(self, *numbers):
-        self.add(*numbers)
+    def halfway(self, *numbers, **options):
+        self.add(*numbers, **options)
         [held] = self.claimed(self.old, 30)
         backend = self.old.backend
 
@@ -188,7 +188,6 @@ class MoveCases:
         job = self.halfway(1, 2)
         with (
             mock.patch.object(Move, "_take", side_effect=RuntimeError("the lights went out")),
-            mock.patch.object(moving, "STEPS_HEAD_START_SECONDS", 0.0),
             self.assertRaises(RuntimeError),
         ):
             self.move()
@@ -209,23 +208,37 @@ class MoveCases:
         email = {step.name: step for step in self.new.steps(job.id)}["email"]
         self.assertEqual((email.done, email.value, email.starts), (True, b'"sent"', 2))
 
-    def test_a_job_with_steps_is_not_due_in_the_new_store_until_they_are_copied(self):
+    def test_a_move_that_fails_while_sending_a_job_leaves_it_whole_in_the_old_store(self):
         job = self.halfway(1, 2)
         self.new.counts()
-        copy, due = self.new.backend.copy_steps, []
+        failing = mock.patch.object(
+            self.new.backend, "enqueue_stepped", side_effect=ConnectionError("the link dropped")
+        )
 
-        async def copying(steps):
-            due.extend(await self.new.backend.claim(
-                worker_id="host/1/early", queues=["default"], limit=10, lease_seconds=30
-            ))
-            await copy(steps)
+        with failing, self.assertRaises(ConnectionError):
+            self.move()
 
-        with mock.patch.object(self.new.backend, "copy_steps", copying):
-            report = self.move()
+        self.assertIsNone(self.new.get(job.id))
+        self.assertEqual([step.name for step in self.old.steps(job.id)], ["fetch", "email"])
 
-        self.assertTrue(report.ok, report.lines())
-        self.assertEqual(due, [])
-        self.assertGreater(self.new.get(job.id).run_at, self.old.clock.now())
+    def test_a_job_with_steps_is_due_at_once_in_the_new_store(self):
+        job = self.halfway(1, 2)
+
+        self.move()
+
+        [held] = self.claimed(self.new, 30)
+        self.assertEqual(held.id, job.id)
+        self.assertEqual([step.name for step in self.new.steps(job.id)], ["fetch", "email"])
+
+    def test_a_job_that_meets_its_key_in_the_new_store_leaves_its_steps_behind(self):
+        held = self.halfway(1, 2, key="once")
+        standing = self.new.adding.with_options(key="once").enqueue(1, 2)
+
+        report = self.move()
+
+        self.assertEqual(report.merged, 1)
+        self.assertEqual(self.new.steps(standing.id), [])
+        self.assertEqual(self.new.steps(held.id), [])
 
     def test_a_chain_moves_whole_and_runs_in_its_order(self):
         first = self.add(1, 1)

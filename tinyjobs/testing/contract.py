@@ -1868,22 +1868,37 @@ class BackendContract:
         self.assertEqual(await self.backend.steps(old.id), [])
         self.assertEqual(await self.step_names(kept), ["fetch"])
 
-    async def test_copied_steps_are_stored_as_they_are_for_the_jobs_the_store_holds(self):
+    async def test_a_job_sent_with_steps_holds_them_as_they_are(self):
         self.requires("steps")
-        job = await self.enqueue()
-        unknown = new_job_id()
+        job = make_job()
         steps = [
             Step(job.id, "fetch", True, 2, 3, START - 50, START - 40, b"1"),
             Step(job.id, "email", False, 1, 3, START - 30, None, b"half"),
             Step(job.id, "plain", False, 1, 3, START - 20),
-            Step(unknown, "fetch", True, 1, 1, START - 50, START - 40, b"1"),
         ]
-        await self.backend.copy_steps(steps)
-        self.assertEqual(await self.backend.steps(job.id), steps[:3])
-        self.assertEqual(await self.backend.steps(unknown), [])
-        await self.backend.copy_steps([])
+        stored = await self.backend.enqueue_stepped(job, steps)
+        self.assertEqual(stored.id, job.id)
+        self.assertEqual(await self.backend.steps(job.id), steps)
 
-    async def test_a_copied_step_leaves_the_one_the_store_already_has(self):
+    async def test_a_job_sent_with_steps_is_claimed_with_all_of_them(self):
+        self.requires("steps")
+        job = make_job(max_attempts=2)
+        steps = [
+            Step(job.id, f"n{number:03}", True, 1, 1, START - 50 + number / 1000, START, b"1")
+            for number in range(300)
+        ]
+        sending = asyncio.ensure_future(self.backend.enqueue_stepped(job, steps))
+        seen = []
+        while not sending.done():
+            for claimed in await self.claim():
+                seen.append(len(await self.backend.steps(claimed.id)))
+            await asyncio.sleep(0)
+        await sending
+        for claimed in await self.claim():
+            seen.append(len(await self.backend.steps(claimed.id)))
+        self.assertEqual(seen, [300])
+
+    async def test_steps_sent_again_leave_the_ones_the_store_already_has(self):
         self.requires("steps")
         job = await self.claimed_one()
         self.assertTrue(await self.backend.start_step(job, "fetch"))
@@ -1893,18 +1908,32 @@ class BackendContract:
             Step(job.id, "fetch", False, 4, 9, START - 50, None, b"1"),
             Step(job.id, "email", True, 1, 1, START - 30, START - 20),
         ]
-        await self.backend.copy_steps(copies)
+        stored = await self.backend.enqueue_stepped(replace(job, status=JobStatus.QUEUED), copies)
+        self.assertEqual(stored.id, job.id)
         self.assertEqual(await self.one_step(job, "fetch"), recorded)
         self.assertEqual(await self.one_step(job, "email"), copies[1])
 
-    async def test_a_claim_started_after_copied_steps_takes_them_up(self):
+    async def test_a_job_that_meets_its_key_leaves_its_steps_behind(self):
         self.requires("steps")
-        job = await self.enqueue(max_attempts=2)
-        await self.backend.copy_steps(
+        self.requires("dedup")
+        standing = await self.enqueue(dedup_key="invoice:1")
+        job = make_job(dedup_key="invoice:1")
+        stored = await self.backend.enqueue_stepped(
+            job, [Step(job.id, "fetch", True, 1, 1, START - 50, START - 40, b"1")]
+        )
+        self.assertEqual(stored.id, standing.id)
+        self.assertEqual(await self.backend.steps(standing.id), [])
+        self.assertEqual(await self.backend.steps(job.id), [])
+
+    async def test_a_claim_of_a_job_sent_with_steps_takes_them_up(self):
+        self.requires("steps")
+        job = make_job(max_attempts=2)
+        await self.backend.enqueue_stepped(
+            job,
             [
                 Step(job.id, "fetch", True, 1, 1, START - 50, START - 40, b"1"),
                 Step(job.id, "email", False, 1, 1, START - 30),
-            ]
+            ],
         )
         [claimed] = await self.claim()
         self.assertEqual(claimed.claims, 1)

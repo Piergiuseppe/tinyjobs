@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from threading import Event
 from typing import Any, Callable, Sequence
 
+from .backends.base import Backend
 from .backends.loader import in_memory
 from .exceptions import ConfigurationError
 from .ids import new_job_id
@@ -34,7 +35,6 @@ NEEDS_DEDUP = "hold a deduplication key, which the new store cannot do"
 NEEDS_DELAYED = "are scheduled for later, which the new store cannot do"
 TOO_LARGE = "carry a payload larger than the new store takes"
 NEEDS_STEPS = "have steps recorded, which the new store cannot keep"
-STEPS_HEAD_START_SECONDS = 5.0
 
 SAME_STORE_MESSAGE = (
     "{old} and {new} are one store under two addresses, so there is nothing to move; "
@@ -376,7 +376,7 @@ class Move:
                 return NEEDS_DELAYED
             if limit is not None and len(job.payload) > limit:
                 return TOO_LARGE
-            if job.id in self._steps and not (capabilities.steps and capabilities.delayed):
+            if job.id in self._steps and not capabilities.steps:
                 return NEEDS_STEPS
         return None
 
@@ -384,18 +384,15 @@ class Move:
         backend = self._new.backend
         for family in families:
             for job in family:
-                stored = await backend.enqueue(self._arriving(job))
+                stored = await self._sent(backend, _fresh(job, self._stands_for))
                 if stored.id != job.id:
                     self._stands_for[job.id] = stored.id
-                elif job.id in self._steps:
-                    await backend.copy_steps(self._steps[job.id])
 
-    def _arriving(self, job: Job) -> Job:
-        fresh = _fresh(job, self._stands_for)
-        if job.id not in self._steps:
-            return fresh
-        after_its_steps = self._new.clock.now() + STEPS_HEAD_START_SECONDS
-        return replace(fresh, run_at=max(fresh.run_at, after_its_steps))
+    async def _sent(self, backend: Backend, job: Job) -> Job:
+        steps = self._steps.get(job.id)
+        if steps:
+            return await backend.enqueue_stepped(job, steps)
+        return await backend.enqueue(job)
 
     async def _take(self, families: Sequence[Sequence[Job]]) -> None:
         report = self._report

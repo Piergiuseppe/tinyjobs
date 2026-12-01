@@ -716,7 +716,7 @@ class Backend(Protocol):
     async def start_step(self, job: Job, name: str) -> bool: ...
     async def save_step(self, job: Job, name: str, value: bytes | None,
                         done: bool = False) -> bool: ...
-    async def copy_steps(self, steps: Sequence[Step]) -> None: ...
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job: ...
     async def counts_by_status(self) -> dict[str, int]: ...
     async def stats(self, now: float) -> Stats: ...
 
@@ -2614,7 +2614,15 @@ under the worker and the claim that the attempt holds, the same test an outcome 
 what makes steps safe beside the things at-least-once allows: an attempt that outlived its lease,
 or a thread left running past its timeout, is refused at its next step and raises `JobLostError`
 instead of doing the work a second time beside the attempt that replaced it, and a cancelled job
-stops at its next step, which a running job otherwise never does. The claim the writes are fenced by is the attempt's own copy, out of the task's reach, so a task
+stops at the next step it would run, which a running job otherwise never does. A step already
+recorded writes nothing, so it is not refused: an attempt that lost the job still reads its value,
+which costs a retry no write and no read per skipped step. On Postgres the write locks the job's
+row `FOR SHARE` while it checks the holder: a subquery would read the job as it was when the
+statement began, and a write that then waited for its step's row was accepted after the reaper had
+given the job to another attempt, which had read the step as unfinished and ran it again. With the
+lock the reaper, which skips locked rows, takes the job on its next pass. A save still on its way
+when its step finishes is refused by the store and raises `StepError`, not `JobLostError`: the
+attempt holds its job. The claim the writes are fenced by is the attempt's own copy, out of the task's reach, so a task
 that refreshes `current_job` after losing the job does not take the next holder's place. The
 refusal is remembered for
 the attempt, so a task that caught the error is refused again at every later step without a call
@@ -2629,8 +2637,12 @@ key that deletes a job's steps with it; Redis adds a hash per job, two fields pe
 the same function that deletes the job. The attempt reads its job's steps once, at its first step,
 and after that knows them: it is the only writer, and when it is not, the fence says so. A job
 that calls no step makes no call. `tinyjobs move` reads a job's steps and writes them to the new
-store, through `copy_steps`, the one write that is not fenced; it adds the steps the new store lacks
-and never changes one it has, so a move run again cannot undo what a worker there recorded since.
+store with the job, through `enqueue_stepped`, the one write that is not fenced. Job and steps go
+in one transaction, or one script on Redis: sent one after the other, a move that stopped between
+the two, or was only slow, left a job the workers of the new store took without its steps, which
+ran again what had finished, and no later run could repair it. Sent again, it adds the steps the
+new store lacks and never changes one it has, so a move run again cannot undo what a worker there
+recorded since.
 
 Step values stay as long as the job. Dropping them when the job succeeds would cost every
 completion a statement, or need a second call that a crash could skip; a job that failed needs

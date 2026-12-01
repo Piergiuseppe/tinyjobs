@@ -1633,23 +1633,24 @@ class PostgresBackend(BaseBackend):
             self._queries.save_step, self._held(job, now, name=name, value=value, done=done)
         )
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None:
-        if not steps:
-            return
-        await self._retrying(
-            self._queries.copy_steps,
-            {
-                "jobs": [step.job_id for step in steps],
-                "names": [step.name for step in steps],
-                "dones": [step.done for step in steps],
-                "starts": [step.starts for step in steps],
-                "claims": [step.claim for step in steps],
-                "started": [step.started_at for step in steps],
-                "finished": [step.finished_at for step in steps],
-                "values": [step.value for step in steps],
-            },
-            rows=False,
-        )
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
+        refuse_parents_among([job])
+        now = await self._now()
+        due: set[str] = set()
+        for attempt in range(RETRIES):
+            try:
+                async with self._transaction() as connection:
+                    stored = await self._insert(connection, [job], now, due)
+                    if stored[0].id == job.id and steps:
+                        await connection.execute(self._queries.copy_steps, _copied(job, steps))
+                break
+            except RETRIED_ERRORS as error:
+                if attempt == RETRIES - 1:
+                    raise
+                logger.warning("retrying a postgres enqueue after %s", error)
+        await self._wake(due)
+        await self._settle_sent(stored, now)
+        return stored[0]
 
     async def reap_expired(self) -> int:
         now = await self._now()
@@ -2665,6 +2666,19 @@ def _weight(job: Job) -> int:
         + len(job.dedup_key or "")
         + len(job.last_error or "")
     )
+
+
+def _copied(job: Job, steps: Sequence[Step]) -> dict[str, Any]:
+    return {
+        "id": job.id,
+        "names": [step.name for step in steps],
+        "dones": [step.done for step in steps],
+        "starts": [step.starts for step in steps],
+        "claims": [step.claim for step in steps],
+        "started": [step.started_at for step in steps],
+        "finished": [step.finished_at for step in steps],
+        "values": [step.value for step in steps],
+    }
 
 
 def _lock_order(jobs: Sequence[Job]) -> tuple[list[Job], list[int], dict[int, int]]:

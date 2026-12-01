@@ -72,7 +72,6 @@ CLOCK_SECONDS = 5.0
 SPARE_CONNECTIONS = 2
 SETTLE_BATCH = 100
 RELEASE_BATCH = 100
-STEP_BATCH = 100
 SWEEP_BATCH = 500
 CLOSED_MESSAGE = "the redis backend was closed"
 EXISTING = "existing"
@@ -467,14 +466,13 @@ class RedisBackend(BaseBackend):
             )
         )
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None:
-        for start in range(0, len(steps), STEP_BATCH):
-            arguments = [
-                argument
-                for step in steps[start : start + STEP_BATCH]
-                for argument in step_to_arguments(step)
-            ]
-            await self._run("copy_steps", *arguments)
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
+        refuse_parents_among([job])
+        copied = [argument for step in steps for argument in step_to_arguments(step)]
+        ids, placed = await self._run("enqueue_stepped", *jobs_to_arguments([job]), *copied)
+        if ids is None:
+            raise JobNotFoundError(PARENT_MISSING_MESSAGE.format(after=placed.decode()))
+        return (await self._resolve([job], ids, placed))[0]
 
     async def _sweep_steps(self, now: float, most: int) -> None:
         for _ in range(0, most, SWEEP_BATCH):

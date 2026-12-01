@@ -111,7 +111,7 @@ class Backend(Protocol):
         self, job: Job, name: str, value: bytes | None, done: bool = False
     ) -> bool: ...
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None: ...
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job: ...
 
     async def reap_expired(self) -> int: ...
 
@@ -185,7 +185,7 @@ class BaseBackend(ABC):
     ) -> bool:
         raise UnsupportedCapabilityError(NO_STEPS_MESSAGE)
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None:
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
         raise UnsupportedCapabilityError(NO_STEPS_MESSAGE)
 
     async def purge(self, policy: RetentionPolicy, now: float) -> int | None:

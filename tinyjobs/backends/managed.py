@@ -332,8 +332,8 @@ class ManagedBackend:
     ) -> bool:
         return await self._forward(self._inner.save_step, job, name, value, done)
 
-    async def copy_steps(self, steps: Sequence[Step]) -> None:
-        await self._forward(self._inner.copy_steps, steps)
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
+        return await self._forward(self._inner.enqueue_stepped, job, steps)
 
     async def reap_expired(self) -> int:
         return await self._forward(self._inner.reap_expired)

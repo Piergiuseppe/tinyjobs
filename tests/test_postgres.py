@@ -26,7 +26,7 @@ from tinyjobs.following import PARENT_ENDED_MESSAGE, PARENT_GONE_MESSAGE
 from tinyjobs.limits import Limit
 from tinyjobs.runtime import run_on
 from tinyjobs.testing import BackendContract
-from tinyjobs.models import ExecutionError
+from tinyjobs.models import ExecutionError, Step
 from tinyjobs.status import ExecutionStatus
 from tinyjobs.testing.contract import ERROR, make_job, pruning
 from tests.support import (
@@ -1240,6 +1240,57 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
             await holder.rollback()
         stored = await held.enqueue(make_job())
         self.assertEqual((await held.get(stored.id)).id, stored.id)
+
+    async def test_a_job_sent_with_steps_is_not_claimed_before_its_steps_are_written(self):
+        job = make_job()
+        steps = [Step(job.id, "fetch", True, 1, 1, 1.0, 2.0, b"1")]
+        async with await psycopg.AsyncConnection.connect(POSTGRES_URL) as holder:
+            await holder.execute(
+                f"LOCK TABLE {self.backend._tables.steps} IN SHARE ROW EXCLUSIVE MODE"
+            )
+            sending = asyncio.ensure_future(self.backend.enqueue_stepped(job, steps))
+            await asyncio.sleep(0.3)
+            early = await self.claim()
+            await holder.rollback()
+        await sending
+
+        [claimed] = await self.claim()
+        self.assertEqual(early, [])
+        self.assertEqual(await self.backend.steps(claimed.id), steps)
+
+    async def reaped_while_a_step_write_waits(self, write, name):
+        job = await self.backend.get(self.held.id)
+        async with await psycopg.AsyncConnection.connect(POSTGRES_URL) as holder:
+            await holder.execute(
+                f"SELECT FROM {self.backend._tables.steps} WHERE job_id = %s FOR UPDATE", [job.id]
+            )
+            writing = asyncio.ensure_future(write(job, name))
+            await asyncio.sleep(0.3)
+            self.clock.advance(3600)
+            taken_back = await self.backend.reap_expired()
+            await holder.rollback()
+        return await writing, taken_back, await self.backend.reap_expired()
+
+    async def test_a_step_finish_that_waits_for_its_row_keeps_the_job_from_being_taken_back(self):
+        self.held = await self.claimed_one(max_attempts=3)
+        await self.backend.start_step(self.held, "fetch")
+
+        async def finish(job, name):
+            return await self.backend.save_step(job, name, b"1", done=True)
+
+        written, taken_back, later = await self.reaped_while_a_step_write_waits(finish, "fetch")
+
+        self.assertEqual((written, taken_back, later), (True, 0, 1))
+
+    async def test_a_step_start_that_waits_for_its_row_keeps_the_job_from_being_taken_back(self):
+        self.held = await self.claimed_one(max_attempts=3)
+        await self.backend.start_step(self.held, "fetch")
+
+        written, taken_back, later = await self.reaped_while_a_step_write_waits(
+            self.backend.start_step, "fetch"
+        )
+
+        self.assertEqual((written, taken_back, later), (True, 0, 1))
 
     async def test_creating_the_store_waits_quietly_for_a_setup_still_running(self):
         from tinyjobs.backends.postgres import backend as module

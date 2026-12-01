@@ -166,7 +166,7 @@ def step_to_arguments(step: Step) -> list[Any]:
         )
     )
     present = "0" if step.value is None else "1"
-    return [step.job_id, step.name, described, present, step.value or b""]
+    return [step.name, described, present, step.value or b""]
 
 
 def schedule_from(raw: dict[bytes, bytes]) -> ScheduleState:

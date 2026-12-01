@@ -266,11 +266,13 @@ class RamBackend(BaseBackend):
         )
         return True
 
-    @locked
-    async def copy_steps(self, steps) -> None:
-        for step in steps:
-            if step.job_id in self._jobs:
-                self._steps.setdefault(step.job_id, {}).setdefault(step.name, step)
+    async def enqueue_stepped(self, job: Job, steps) -> Job:
+        stored = await self.enqueue(job)
+        if stored.id == job.id:
+            held = self._steps.setdefault(job.id, {})
+            for step in steps:
+                held.setdefault(step.name, replace(step, job_id=job.id))
+        return stored
 
     @locked
     async def reap_expired(self) -> int:

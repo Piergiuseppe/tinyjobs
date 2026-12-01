@@ -21,7 +21,7 @@ versions are the `SCHEMA_VERSION` of each backend.
 
 ### Changed
 - For backend authors: the protocol has four new methods, `steps`, `start_step`, `save_step` and
-  `copy_steps`, behind the new `steps` capability. `BaseBackend` lists no steps and refuses the
+  `enqueue_stepped`, behind the new `steps` capability. `BaseBackend` lists no steps and refuses the
   writes, so a store without them keeps working, and a task that calls `step` on it fails.
 
 ### Upgrading

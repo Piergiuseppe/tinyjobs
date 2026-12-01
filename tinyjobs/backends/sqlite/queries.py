@@ -281,7 +281,7 @@ TEMPLATES = {
     "copy_step": """
         INSERT OR IGNORE INTO {steps}
                (job_id, name, done, starts, claim, started_at, finished_at, value)
-        SELECT id, ?, ?, ?, ?, ?, ?, ? FROM {jobs} WHERE id = ?
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """,
     "count_by_status": "SELECT status, count(*) AS total FROM {jobs} GROUP BY status",
     "count_by_queue": """

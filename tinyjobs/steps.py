@@ -102,7 +102,7 @@ class StepLedger:
         self._apart = apart
         self._recorded: dict[str, Step] | None = None
         self._reading: Future[None] | None = None
-        self._claiming = threading.Lock()
+        self._guard = threading.Lock()
         self._called: set[str] = set()
         self._lost: str | None = None
 
@@ -121,16 +121,22 @@ class StepLedger:
         return Entry(running=self._running(name, found, steps))
 
     async def finished(self, running: RunningStep, result: Any) -> Any:
+        running._ended = True
         steps = await self._steps()
         encoded = await self._holding(steps.finish(self._job, running.name, result))
-        running._ended = True
         return steps.decode(self._job, encoded)
 
     async def saved(self, running: RunningStep, progress: Any) -> Any:
         if running._ended:
             raise StepError(ENDED_MESSAGE.format(name=running.name))
         steps = await self._steps()
-        encoded = await self._holding(steps.save(self._job, running.name, progress))
+        try:
+            encoded = await steps.save(self._job, running.name, progress)
+        except JobLostError as lost:
+            if running._ended:
+                raise StepError(ENDED_MESSAGE.format(name=running.name)) from None
+            self._lost = str(lost)
+            raise
         return steps.decode(self._job, encoded)
 
     async def _steps(self) -> "StepService":
@@ -152,7 +158,7 @@ class StepLedger:
         return self._recorded
 
     def _claimed_reading(self) -> tuple[Future[None], bool]:
-        with self._claiming:
+        with self._guard:
             if self._reading is not None:
                 return self._reading, False
             self._reading = Future()
@@ -166,9 +172,10 @@ class StepLedger:
             reading.set_result(None)
 
     def _call_once(self, name: str) -> None:
-        if name in self._called:
-            raise StepError(REPEATED_MESSAGE.format(name=name))
-        self._called.add(name)
+        with self._guard:
+            if name in self._called:
+                raise StepError(REPEATED_MESSAGE.format(name=name))
+            self._called.add(name)
 
     async def _holding(self, writing: Any) -> Any:
         try:

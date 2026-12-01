@@ -97,6 +97,19 @@ def execution_from_row(row: sqlite3.Row) -> Execution:
     )
 
 
+def step_to_row(step: Step, job_id: str) -> tuple:
+    return (
+        job_id,
+        step.name,
+        step.done,
+        step.starts,
+        step.claim,
+        step.started_at,
+        step.finished_at,
+        step.value,
+    )
+
+
 def step_from_row(row: sqlite3.Row) -> Step:
     return Step(
         job_id=row["job_id"],

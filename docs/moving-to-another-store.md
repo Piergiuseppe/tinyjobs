@@ -50,13 +50,13 @@ gone, so run the command then.
 
 Every job that is queued, scheduled for later, held by a limit or waiting for another job, with
 its id, arguments, queue, priority, time to run, attempts already used, deduplication key and
-the [steps](steps.md) it has recorded, so a job that was halfway resumes where it was; such a
-job becomes due five seconds after its copy, so that its steps are there before a worker of the
-new store takes it. A
+the [steps](steps.md) it has recorded, so a job that was halfway resumes where it was: a job
+and its steps arrive in the new store in one write, so no worker there takes it without them. A
 job held by a limit arrives queued, and the workers of the new store hold it again if the limit
 says so. A chain of jobs sent with `after=` moves whole, and its jobs run in their order in the
 new store. A job that meets its deduplication key already held in the new store is not sent, and
-the one there stands for both.
+the one there stands for both: it runs from its own steps, and the steps of the job that was not
+sent are dropped with it.
 
 A moved job is deleted from the old store, with the record of its earlier attempts, so nothing
 of it is left there to be retried or mistaken for a job still to run. What stays in the old

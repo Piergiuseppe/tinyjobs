@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+from tinyjobs import steps
 from tinyjobs import (
     JobLostError,
     ResultTooLarge,
@@ -255,6 +258,34 @@ class InterruptedStepTests(StepTestCase):
         self.assertEqual(failed.status, JobStatus.FAILED)
         self.assertIn("has ended, so it saves nothing more", failed.last_error)
 
+    async def test_a_save_overtaken_by_the_end_of_its_step_leaves_the_attempt_its_job(self):
+        late = []
+
+        async def slow(job, name, value, done=False):
+            if not done:
+                await asyncio.sleep(0.1)
+            return await save(job, name, value, done)
+
+        async def fetch():
+            late.append(asyncio.ensure_future(current_step.get().asave(1)))
+            await asyncio.sleep(0)
+
+        @self.app.task(store_result=True)
+        async def handler():
+            await astep("fetch", fetch)
+            with self.assertRaises(StepError):
+                await late[0]
+            return await astep("email", lambda: "sent")
+
+        job = await handler.aenqueue()
+        backend = self.app.backend
+        save = backend.save_step
+        with mock.patch.object(backend, "save_step", slow):
+            await self.app.adrain()
+
+        done = await self.app.aget(job.id)
+        self.assertEqual((done.status, done.result()), (JobStatus.SUCCESS, "sent"))
+
     async def test_outside_a_step_there_is_no_current_step(self):
         @self.app.task
         def handler():
@@ -328,6 +359,42 @@ class NamedStepTests(StepTestCase):
         failed = await self.app.aget(job.id)
         self.assertEqual((failed.status, self.calls), (JobStatus.FAILED, [1]))
         self.assertIn("step 'fetch' was already called in this attempt", failed.last_error)
+
+    async def test_a_name_called_from_two_threads_at_once_runs_once(self):
+        class SlowToAnswer(set):
+            def __contains__(self, name):
+                found = super().__contains__(name)
+                time.sleep(0.05)
+                return found
+
+        outcomes = []
+
+        def from_its_own_loop():
+            try:
+                asyncio.run(astep("fetch", self.calls.append, 1))
+            except StepError as refused:
+                outcomes.append(str(refused))
+
+        @self.app.task
+        def handler():
+            steps.attempt_steps.get()._called = SlowToAnswer()
+            context = contextvars.copy_context()
+            threads = [
+                threading.Thread(target=context.copy().run, args=(from_its_own_loop,))
+                for _ in range(2)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        job = await handler.aenqueue()
+        await self.app.adrain()
+
+        self.assertIs((await self.app.aget(job.id)).status, JobStatus.SUCCESS)
+        self.assertEqual(self.calls, [1])
+        self.assertEqual(len(outcomes), 1)
+        self.assertIn("step 'fetch' was already called in this attempt", outcomes[0])
 
     async def test_a_name_that_is_not_one_to_two_hundred_printable_characters_is_refused(self):
         refused = []
@@ -575,6 +642,27 @@ class LostJobTests(StepTestCase):
         self.assertIn("is no longer held by this attempt", self.calls[0])
         self.assertIn("step 'fetch' ran and its result was not recorded", self.calls[0])
         self.assertIs((await self.app.aget(job.id)).status, JobStatus.CANCELLED)
+
+    async def test_a_recorded_step_still_gives_its_value_to_an_attempt_that_lost_the_job(self):
+        @self.app.task(max_attempts=2, retry_base=0, retry_jitter=False)
+        async def handler():
+            if current_job.get().attempts == 1:
+                await astep("fetch", lambda: "profile")
+                raise ConnectionError("down")
+            try:
+                await self.pause()
+                self.calls.append(await astep("fetch", self.calls.append, "fetched again"))
+                await astep("email", self.calls.append, "sent")
+            except JobLostError:
+                self.calls.append("lost at email")
+            finally:
+                self.finished.set()
+
+        job, worker, runner = await self.held(handler)
+        await self.app.acancel(job.id)
+        await self.ended(worker, runner)
+
+        self.assertEqual(self.calls, ["profile", "lost at email"])
 
     async def test_once_the_job_is_lost_every_later_step_is_refused_without_asking_again(self):
         @self.app.task

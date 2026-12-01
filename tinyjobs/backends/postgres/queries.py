@@ -1087,7 +1087,7 @@ class Queries:
             WITH started AS (
                 INSERT INTO {steps} AS step (job_id, name, claim, started_at)
                 SELECT id, %(name)s::text, claims, %(now)s::double precision
-                  FROM {jobs} WHERE {held}
+                  FROM {jobs} WHERE {held} FOR SHARE
                 ON CONFLICT (job_id, name) DO UPDATE
                    SET starts = step.starts
                               + (NOT step.done AND step.claim <> excluded.claim)::integer,
@@ -1098,14 +1098,16 @@ class Queries:
         """
 
         self.save_step = f"""
-            WITH saved AS (
-                UPDATE {steps}
+            WITH holder AS MATERIALIZED (
+                SELECT id FROM {jobs} WHERE {held} FOR SHARE
+            ), saved AS (
+                UPDATE {steps} AS step
                    SET value = %(value)s::bytea, done = %(done)s::boolean,
                        finished_at = CASE WHEN %(done)s::boolean
                                           THEN %(now)s::double precision END
-                 WHERE job_id = %(id)s AND name = %(name)s::text
-                   AND (NOT done OR %(done)s::boolean)
-                   AND EXISTS (SELECT FROM {jobs} WHERE {held})
+                  FROM holder
+                 WHERE step.job_id = holder.id AND step.name = %(name)s::text
+                   AND (NOT step.done OR %(done)s::boolean)
                 RETURNING 1
             )
             SELECT count(*) AS changed FROM saved
@@ -1114,14 +1116,13 @@ class Queries:
         self.copy_steps = f"""
             INSERT INTO {steps}
                    (job_id, name, done, starts, claim, started_at, finished_at, value)
-            SELECT copied.*
+            SELECT %(id)s::text, copied.*
               FROM unnest(
-                       %(jobs)s::text[], %(names)s::text[], %(dones)s::boolean[],
+                       %(names)s::text[], %(dones)s::boolean[],
                        %(starts)s::integer[], %(claims)s::integer[],
                        %(started)s::double precision[], %(finished)s::double precision[],
                        %(values)s::bytea[]
-                   ) AS copied (job_id, name, done, starts, claim, started_at, finished_at, value)
-             WHERE EXISTS (SELECT FROM {jobs} AS job WHERE job.id = copied.job_id)
+                   ) AS copied (name, done, starts, claim, started_at, finished_at, value)
             ON CONFLICT (job_id, name) DO NOTHING
         """
 
