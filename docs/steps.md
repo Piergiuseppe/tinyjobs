@@ -82,7 +82,7 @@ A step is found by its name, so a name means one thing for the whole life of a j
   the id of the item, `f"invoice:{invoice.id}"`, not with its position: the list may come back in
   another order on the next attempt, unless it is itself the value of an earlier step.
 - A step called inside a step's function is named after both, `"outer/inner"`, and is skipped or
-  run again on its own.
+  run again on its own. A name of your own cannot contain `/`.
 - Renaming a step, or giving a name a new meaning, starts a new step: after a deploy the retry of a
   job that was halfway runs it again, with a new key. Steps that are added, removed or moved
   around are no problem, since nothing depends on their order.
@@ -143,8 +143,10 @@ their job process, under `eager=True` and `app.drain()`, and in `django.tasks` t
 reaches its job through the same context `current_job` uses, so `asyncio` tasks and
 `asyncio.to_thread` carry it. A thread you start yourself has it only where Python hands a new
 thread its starter's context, which free-threaded 3.14 does by default and other builds do with
-`-X thread_inherit_context=1`; elsewhere start it with `contextvars.copy_context().run`. Where no
-job is known,
+`-X thread_inherit_context=1`; elsewhere start it with `contextvars.copy_context().run`. A pool
+of your own that outlives the job keeps, on those builds, the context of the job that first
+started its threads: submit each call with `pool.submit(contextvars.copy_context().run, work)`.
+A step called for an attempt that has ended raises `JobLostError`. Where no job is known,
 `step` raises `StepError` rather than running the function unrecorded. To test a task with
 steps, run it through an [eager or in-memory app](testing-your-tasks.md). The job process of an
 isolated task has a store of its own on `memory://`, so isolated steps need a file or a server.

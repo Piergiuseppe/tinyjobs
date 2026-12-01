@@ -412,6 +412,36 @@ class NamedStepTests(StepTestCase):
         self.assertEqual((len(refused), self.calls, steps), (5, [], {}))
         self.assertIn("a step name is 1 to 200 printable characters", refused[0])
 
+    async def test_a_name_with_the_mark_that_joins_nested_names_is_refused(self):
+        refused = []
+
+        @self.app.task
+        def handler():
+            try:
+                step("upload/report", self.calls.append, 1)
+            except StepError as error:
+                refused.append(str(error))
+
+        _, steps = await self.ran(handler)
+
+        self.assertEqual((self.calls, steps), ([], {}))
+        self.assertIn("a step name cannot contain '/'", refused[0])
+
+    async def test_a_context_kept_from_an_attempt_that_ended_runs_no_step(self):
+        kept = []
+
+        @self.app.task
+        def handler():
+            kept.append(contextvars.copy_context())
+
+        job = await handler.aenqueue()
+        await self.app.adrain()
+        with self.assertRaises(JobLostError) as refused:
+            await asyncio.to_thread(kept[0].run, step, "late", self.calls.append, 1)
+
+        self.assertEqual((self.calls, await self.app.asteps(job.id)), ([], []))
+        self.assertIn("the attempt this step was called for has ended", str(refused.exception))
+
     async def test_a_nested_name_counts_the_names_around_it(self):
         refused = []
 

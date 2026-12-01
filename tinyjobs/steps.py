@@ -43,6 +43,15 @@ ASYNC_FUNCTION_MESSAGE = (
 )
 NO_STEP_MESSAGE = "no step of the running job is being run here"
 ENDED_MESSAGE = "step {name!r} has ended, so it saves nothing more"
+NESTING_MESSAGE = (
+    "a step name cannot contain {nesting!r}, which joins the name of a step to the name "
+    "of the step around it, got {name}"
+)
+OVER_MESSAGE = (
+    "the attempt this step was called for has ended; a thread or a pool that outlives "
+    "the attempt that started it keeps that attempt's context, so hand it each call "
+    "with contextvars.copy_context().run"
+)
 APART_MESSAGE = (
     "an in-memory store lives in the process that opened it, so the job process of an "
     "isolated task cannot record steps in it; use a file or a server"
@@ -171,6 +180,10 @@ class StepLedger:
             self._reading = None
             reading.set_result(None)
 
+    def over(self) -> None:
+        if self._lost is None:
+            self._lost = OVER_MESSAGE
+
     def _call_once(self, name: str) -> None:
         with self._guard:
             if name in self._called:
@@ -205,6 +218,7 @@ class attempting:
         self._recording = attempt_steps.set(self._ledger)
 
     def __exit__(self, *raised: object) -> None:
+        self._ledger.over()
         attempt_steps.reset(self._recording)
         current_job.reset(self._running_as)
 
@@ -238,8 +252,15 @@ def _entering(name: str) -> tuple[StepLedger, str]:
     ledger = attempt_steps.get(None)
     if ledger is None:
         raise StepError(OUTSIDE_MESSAGE.format(name=name))
-    own, around = _named(name), step_of_this_attempt()
+    own, around = _own(name), step_of_this_attempt()
     return ledger, own if around is None else _named(f"{around.name}{NESTING}{own}")
+
+
+def _own(name: Any) -> str:
+    own = _named(name)
+    if NESTING in own:
+        raise StepError(NESTING_MESSAGE.format(nesting=NESTING, name=described(name)))
+    return own
 
 
 def _named(name: Any) -> str:
