@@ -1206,8 +1206,10 @@ apps on two servers whose times differ by more than a second raises instead of m
 ### Where the limits are
 
 - **Persistence is Redis's job.** On its default snapshots a crash loses everything since the last
-  one, which in testing was the whole queue. `appendonly yes` with the default `everysec` lost nothing
-  when Redis was killed mid-run. The Redis page says so where people will read it.
+  one, which in testing was the whole queue. `appendonly yes` with the default `everysec` keeps the queue
+  when Redis is killed mid-run, less the writes of the last second or two: killed 27 times under
+  load it lost 898 step writes it had acknowledged, all in the two seconds before a kill, and none
+  in 36 kills with `appendfsync always`. The Redis page says so where people will read it.
 - **One hash slot.** The hash tag puts every key in the same slot, which is what lets a script touch
   them all. It runs on a single Redis or a primary with replicas; a cluster would hold the queue on one
   node.

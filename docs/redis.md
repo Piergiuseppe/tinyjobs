@@ -24,9 +24,14 @@ starting the new workers if their clocks drift from Redis's by more than a lease
 to a Redis user restricted by ACLs. It passes the same contract suite as SQLite.
 
 **Turn persistence on.** Redis keeps the queue in memory. Killed with `SIGKILL` mid-run, a Redis on
-its default snapshots lost the whole queue; with `appendonly yes` the same crash lost nothing, and
+its default snapshots lost the whole queue; with `appendonly yes` the same crash kept it, and
 the jobs that were running came back once their leases expired. A restart, graceful or not, is
 otherwise harmless: workers log the outage, back off, and carry on.
+
+With `appendonly yes` Redis syncs its file once a second, `appendfsync everysec`, and a crash of
+Redis can lose the writes it acknowledged in the second or two before, an enqueue among them:
+killed every few seconds under load, [steps](steps.md) that had finished ran again. With
+`appendfsync always` the same kills lost nothing; it costs a sync on every write.
 
 Worth knowing: a job costs about 1 KB of Redis memory, retention prunes it like on SQLite, and a job
 cannot join your database's transaction. All keys share one hash slot (`{prefix}`), so it runs on a
