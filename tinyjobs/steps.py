@@ -48,9 +48,10 @@ NESTING_MESSAGE = (
     "of the step around it, got {name}"
 )
 OVER_MESSAGE = (
-    "the attempt this step was called for has ended; a thread or a pool that outlives "
-    "the attempt that started it keeps that attempt's context, so hand it each call "
-    "with contextvars.copy_context().run"
+    "the attempt this step was called for has ended: it finished, timed out or was "
+    "cancelled while this code still ran, or this runs in a thread or a pool that "
+    "outlived it and kept its context; hand a pool of your own each call with "
+    "contextvars.copy_context().run"
 )
 APART_MESSAGE = (
     "an in-memory store lives in the process that opened it, so the job process of an "

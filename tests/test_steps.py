@@ -1100,6 +1100,29 @@ class StoredStepTests(StepTestCase):
         self.assertIs((await self.app.aget(job.id)).status, JobStatus.SUCCESS)
         self.assertEqual((read.call_count, start.call_count, save.call_count), (0, 0, 0))
 
+    async def test_a_step_under_a_write_lock_its_own_task_holds_fails_as_a_busy_database(self):
+        await self.app.aclose()
+        self.app = TinyJobs(self.app.url, busy_timeout=0.05)
+        refused = []
+
+        @self.app.task
+        def handler():
+            mine = sqlite3.connect(self.app.backend.database, isolation_level=None)
+            mine.execute("BEGIN IMMEDIATE")
+            try:
+                step("order", self.calls.append, 1)
+            except sqlite3.OperationalError as busy:
+                refused.append(type(busy))
+            finally:
+                mine.execute("ROLLBACK")
+                mine.close()
+
+        with mock.patch.object(stepping, "WRITE_RETRY_SECONDS", (0.0,) * 5):
+            status, steps = await self.ran(handler)
+
+        self.assertEqual((refused, self.calls, steps), ([DatabaseBusyError], [], {}))
+        self.assertIs(status, JobStatus.SUCCESS)
+
     async def test_the_steps_of_a_job_are_read_once_per_attempt(self):
         @self.app.task
         def handler():
