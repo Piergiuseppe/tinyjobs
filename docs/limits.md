@@ -45,7 +45,9 @@ task is reported like any other.
   counts until its lease expires and the reaper returns it to the queue, within `--lease`.
   The other way round, a synchronous job that outlives its `timeout=` is recorded as failed while
   its thread runs on, and the room it took is free again; a task that must never run past its cap
-  wants `isolated=True` or an async body, which a timeout does stop.
+  wants `isolated=True` or an async body, which a timeout does stop. A running job that is
+  cancelled is the same: it is recorded as cancelled at once, its room and its deduplication key
+  are free from then, and its code runs on until it ends or reaches its next [step](steps.md).
 - A worker that registers a rate-limited task bounds its idle poll at the shortest interval among
   its tasks, with a floor of 50 ms so a very fast rate does not turn an idle worker into a flood of
   claims; an explicit `poll_minimum` above that wins, and the worker that started the last job of
