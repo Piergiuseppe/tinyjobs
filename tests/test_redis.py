@@ -225,9 +225,24 @@ class RedisContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         for connection in connections:
             connection._writer.transport.abort()
         await asyncio.sleep(0.05)
-        with self.assertRaises(RedisConnectionError):
-            await self.backend.get(job.id)
+        with mock.patch.object(pool, "ensure_connection", mock.AsyncMock()):
+            with self.assertRaises(RedisConnectionError):
+                await self.backend.get(job.id)
         self.assertEqual((await self.backend.get(job.id)).id, job.id)
+
+    async def test_a_call_after_the_server_reset_idle_connections_answers_or_fails_cleanly(self):
+        job = await self.enqueue()
+        pool = self.backend._client.connection_pool
+        connections = list(pool._available_connections)
+        for connection in connections:
+            connection._writer.transport.abort()
+        await asyncio.sleep(0.05)
+
+        answers = await asyncio.gather(self.backend.get(job.id), return_exceptions=True)
+        again = await self.backend.get(job.id)
+
+        self.assertIsInstance(answers[0], (type(again), RedisConnectionError))
+        self.assertEqual(again.id, job.id)
 
     async def test_jobs_that_leave_running_leave_no_claim_behind(self):
         jobs = [await self.enqueue(run_at=START - 1, max_attempts=3) for _ in range(5)]
