@@ -28,7 +28,9 @@ versions are the `SCHEMA_VERSION` of each backend.
 - The first 0.21 process to open a store adds the steps to it: schema version 7 on SQLite, 4 on
   Postgres, 5 on Redis. Nothing has to stop: 0.20 processes keep working on the upgraded store.
   Deploy the tasks that call `step` once every worker runs 0.21, since a 0.20 worker cannot
-  import it. On Postgres the new table refers to the jobs table, which takes a brief lock on it:
+  import it. That first process creates a table, so where tinyjobs connects as a role that does
+  not own the tables, or reads a SQLite file it cannot write, open the store once as the owner
+  first, with any tinyjobs command. On Postgres the new table refers to the jobs table, which takes a brief lock on it:
   behind a transaction that has written jobs and stays open, the first 0.21 process waits up to
   five seconds, three times, before it gives up, and while it waits the writes of the other
   processes to that table wait behind it. On Redis, a 0.20 process that deletes a job

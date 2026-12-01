@@ -943,8 +943,8 @@ in 11 of 60 tries, so the switch is retried until `busy_timeout` runs out.
 
 ### Tables and the prefix
 
-The five tables are `tinyjobs_jobs`, `tinyjobs_executions`, `tinyjobs_schedules`,
-`tinyjobs_meta` and `tinyjobs_limits`, with the empty `tinyjobs_install_lock` beside them, the indexes
+The six tables are `tinyjobs_jobs`, `tinyjobs_executions`, `tinyjobs_schedules`,
+`tinyjobs_meta`, `tinyjobs_limits` and `tinyjobs_steps`, with the empty `tinyjobs_install_lock` beside them, the indexes
 `tinyjobs_jobs_claim` and so on, and `prefix=` renames them all, as on
 Postgres and Redis, so several apps share one file and a file shared with an application's own
 tables, which a transactional enqueue needs, collides with nothing: `jobs` and `meta` are names an
@@ -1239,14 +1239,15 @@ when a `postgres://` or `postgresql://` URL is used. It runs on psycopg 3's asyn
 
 ### Tables
 
-Five tables, named after the prefix and optionally inside a `schema=`: `<prefix>_jobs`,
-`<prefix>_executions`, `<prefix>_schedules`, `<prefix>_meta` and `<prefix>_limits`, with the same
+Six tables, named after the prefix and optionally inside a `schema=`: `<prefix>_jobs`,
+`<prefix>_executions`, `<prefix>_schedules`, `<prefix>_meta`, `<prefix>_limits` and
+`<prefix>_steps`, with the same
 columns as SQLite except that `<prefix>_limits` also carries the `running` count of each task.
 Before `setup` reads any of them it finds them in the catalog, along the schemas the connection's
 `search_path` named when the pool opened, passing over a table of a tinyjobs name that a role it
 does not trust owns, or sits in a schema such a role owns, when a trusted one of that name comes later
 on the path, with a warning naming the schema, so a role allowed to create schemas cannot stop new
-processes by planting one earlier. It checks that all five sit in one schema and that the
+processes by planting one earlier. It checks that all six sit in one schema and that the
 tables and the schema belong to the connecting role or to a role that can become it (`SET` on
 Postgres 16 and later, membership before), and that no role inherits the privileges of without
 being able to become it too; a schema owned by `pg_database_owner` counts as the database owner's. Postgres runs a trigger, a policy or a view's function with the privileges of the
