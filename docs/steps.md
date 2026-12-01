@@ -120,8 +120,8 @@ order_id = step("order", create_order, cart_id)
 ```
 
 With the queue in the same SQLite file as your tables, a step called while the task holds a
-write transaction on that file waits for a lock its own task holds, and fails with
-`DatabaseBusyError`.
+write transaction on that file waits for a lock its own task holds and, after several times the
+busy timeout, fails with `DatabaseBusyError`, an `sqlite3.OperationalError`.
 
 ## When the job is no longer this attempt's
 
@@ -159,7 +159,7 @@ of their own and an `asyncio.TaskGroup`, which cancels the others when one fails
 ## Things steps are used for
 
 - **Wait and look again.** `raise Retry(in_=60)` after the steps done so far: the next attempt
-  skips them and reaches the same line.
+  skips them and reaches the same line. Each `Retry` uses one of the task's `max_attempts`.
 - **Try one step harder than the job.** Loop inside the step's function; the job's own retries
   apply to whatever it raises in the end.
 - **Start other jobs once.** `step("notify", lambda: notify.enqueue(user_id).id)` records that
@@ -172,7 +172,8 @@ with a state of its own. [One job after another](jobs.md#one-job-after-another) 
 ## Seeing them
 
 `app.steps(job_id)`, or `await app.asteps(job_id)`, lists a job's steps in the order they first
-started: `name`, `done`, `starts`, `started_at`, `finished_at` and `value`, the encoded bytes.
+started, and by name those that started at the same instant: `name`, `done`, `starts`,
+`started_at`, `finished_at` and `value`, the encoded bytes.
 `tinyjobs jobs show <id>` prints them, and the [dashboard](dashboard.md) shows them on the job's
 page, each one done, running or interrupted.
 
