@@ -308,6 +308,45 @@ class FailureTests(WorkerTestCase):
         self.assertIn("boom", stored.last_error)
         self.assertEqual(stored.attempts, 1)
 
+    async def test_a_task_that_raises_a_cancellation_nobody_asked_for_fails_as_any_error(self):
+        async def cancelled_inside():
+            child = asyncio.ensure_future(asyncio.sleep(60))
+            child.cancel()
+            await child
+
+        def raised_by_hand():
+            raise asyncio.CancelledError
+
+        on_the_loop = self.app.task(max_attempts=3, retry_base=0, name="loop")(cancelled_inside)
+        on_a_thread = self.app.task(max_attempts=3, retry_base=0, name="thread")(raised_by_hand)
+
+        jobs = [await on_the_loop.aenqueue(), await on_a_thread.aenqueue()]
+        with self.assertLogs("tinyjobs.worker", "WARNING"):
+            await self.settle(self.make_worker(), jobs)
+
+        stored = [await self.app.aget(job.id) for job in jobs]
+        self.assertEqual([found.status for found in stored], [JobStatus.FAILED] * 2)
+        self.assertEqual([found.attempts for found in stored], [3, 3])
+        self.assertIn("RuntimeError: loop raised asyncio.CancelledError", stored[0].last_error)
+        self.assertIn("RuntimeError: thread raised asyncio.CancelledError", stored[1].last_error)
+
+    async def test_a_cancellation_raised_by_a_task_leaves_drain_able_to_run_the_next_job(self):
+        @self.app.task
+        async def cancelled():
+            raise asyncio.CancelledError
+
+        @self.app.task(store_result=True)
+        def fine():
+            return 1
+
+        first = await cancelled.aenqueue()
+        await self.app.adrain()
+        second = await fine.aenqueue()
+        await self.app.adrain()
+
+        self.assertIs((await self.app.aget(first.id)).status, JobStatus.FAILED)
+        self.assertEqual((await self.app.aget(second.id)).result(), 1)
+
     async def test_the_traceback_is_recorded_on_the_execution(self):
         @self.app.task(max_attempts=1)
         def handler():

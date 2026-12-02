@@ -6,11 +6,13 @@ from typing import Sequence
 
 from ...exceptions import ConfigurationError
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 COMPATIBLE_SINCE = 3
 
 UPGRADABLE_VERSIONS = (1, 2)
+
+EXTENDABLE_VERSIONS = (3,)
 
 QUEUE_KEY_CHARACTERS = 500
 
@@ -57,6 +59,7 @@ class Tables:
         self.schedules = f'{qualify}"{prefix}_schedules"'
         self.meta = f'{qualify}"{prefix}_meta"'
         self.limits = f'{qualify}"{prefix}_limits"'
+        self.steps = f'{qualify}"{prefix}_steps"'
         self.status_check = f'"{prefix}_jobs_status_check"'
         self.lock = zlib.crc32(f"tinyjobs:{schema or ''}:{prefix}".encode())
 
@@ -70,6 +73,7 @@ class Tables:
         placed.schedules = f'{qualify}"{self.prefix}_schedules"'
         placed.meta = f'{qualify}"{self.prefix}_meta"'
         placed.limits = f'{qualify}"{self.prefix}_limits"'
+        placed.steps = f'{qualify}"{self.prefix}_steps"'
         return placed
 
     def instance(self) -> str:
@@ -241,8 +245,29 @@ class Tables:
                 last_at double precision NOT NULL DEFAULT 0
             )
             """,
+            *self.extension(),
         ]
         return tuple(statements)
+
+    def extension(self) -> tuple[str, ...]:
+        return (
+            f"""
+            CREATE TABLE IF NOT EXISTS {self.steps} (
+                job_id      text COLLATE "C" NOT NULL REFERENCES {self.jobs} (id) ON DELETE CASCADE,
+                name        text COLLATE "C" NOT NULL,
+                done        boolean NOT NULL DEFAULT false,
+                starts      integer NOT NULL DEFAULT 1,
+                claim       integer NOT NULL,
+                started_at  double precision NOT NULL,
+                finished_at double precision,
+                value       bytea,
+                PRIMARY KEY (job_id, name)
+            ) WITH (fillfactor = 90)
+            """,
+        )
+
+    def versioned(self) -> str:
+        return f"UPDATE {self.meta} SET value = '{SCHEMA_VERSION}' WHERE key = 'schema_version'"
 
     def upgrade(self, checks: Sequence[str]) -> tuple[str, ...]:
         dropped = "".join(f"DROP CONSTRAINT IF EXISTS {_quoted(check)}, " for check in checks)
@@ -254,7 +279,7 @@ class Tables:
                 {dropped}ADD CONSTRAINT {self.status_check} CHECK ({STATUSES})
             """,
             f"ANALYZE {self.jobs} (waiting_on)",
-            f"UPDATE {self.meta} SET value = '{SCHEMA_VERSION}' WHERE key = 'schema_version'",
+            self.versioned(),
         )
 
     def _qualifier(self) -> str:

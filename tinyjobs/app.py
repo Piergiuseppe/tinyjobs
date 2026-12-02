@@ -37,7 +37,7 @@ from .exceptions import (
     described,
 )
 from .metrics import Metrics
-from .models import Job, JobPayload, Page, ScheduleState, Stats
+from .models import Job, JobPayload, Page, ScheduleState, Stats, Step
 from .options import EnqueueOptions
 from .registry import TaskRegistry
 from .retention import RetentionPolicy, assert_retention_policy
@@ -66,6 +66,7 @@ from .services import (
     JobLifecycleService,
     SchedulingService,
     SerializationService,
+    StepService,
 )
 from .services.execution import current_runner
 from .services.hooks import FAILURE, START, SUCCESS
@@ -96,7 +97,7 @@ EMBEDDED_LOOPS_MESSAGE = (
 MAX_RESULT_BYTES_MESSAGE = "max_result_bytes must be a whole number of at least 1, got {value}"
 WRITING_CALLS = frozenset(
     {"enqueue", "send", "cancel", "retry", "purge", "drain",
-     "pause_schedule", "resume_schedule", "run_schedule"}
+     "pause_schedule", "resume_schedule", "run_schedule", "step", "save"}
 )
 
 T = TypeVar("T")
@@ -146,6 +147,7 @@ class TinyJobs:
         self._cold: tuple[Backend, DispatchService] | None = None
         self._lifecycle: JobLifecycleService | None = None
         self._execution: ExecutionService | None = None
+        self._stepping: StepService | None = None
         self._scheduling: SchedulingService | None = None
         self._health: HealthService | None = None
         self._connecting: Attempt | None = None
@@ -206,6 +208,10 @@ class TinyJobs:
     @property
     def execution(self) -> ExecutionService:
         return self._connected("_execution")
+
+    @property
+    def stepping(self) -> StepService:
+        return self._connected("_stepping")
 
     @property
     def scheduling(self) -> SchedulingService:
@@ -406,6 +412,7 @@ class TinyJobs:
         self._execution = ExecutionService(
             self._serialization, self._lifecycle, self._hooks, self._clock
         )
+        self._stepping = StepService(backend, self._serialization, self._max_result_bytes)
         self._scheduling = SchedulingService(
             backend, self._dispatch, self._registry, self._clock
         )
@@ -424,6 +431,7 @@ class TinyJobs:
         self._dispatch = None
         self._lifecycle = None
         self._execution = None
+        self._stepping = None
         self._scheduling = None
         self._health = None
         self._connecting = None
@@ -714,6 +722,15 @@ class TinyJobs:
     def executions(self, job_id: str) -> list:
         return self.run_sync(partial(self.aexecutions, job_id), name="executions")
 
+    async def asteps(self, job_id: str) -> list[Step]:
+        await self.ensure_connected()
+        if not self.backend.capabilities.steps:
+            return []
+        return await self.backend.steps(job_id)
+
+    def steps(self, job_id: str) -> list[Step]:
+        return self.run_sync(partial(self.asteps, job_id), name="steps")
+
     async def aschedules(self) -> list[ScheduleState]:
         await self.ensure_connected()
         return await self.backend.schedules()
@@ -895,6 +912,7 @@ class TinyJobs:
             self._dispatch = None
             self._lifecycle = None
             self._execution = None
+            self._stepping = None
             self._scheduling = None
             self._health = None
             self._closed = True

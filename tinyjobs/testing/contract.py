@@ -12,7 +12,7 @@ from ..exceptions import JobNotFoundError
 from ..following import PARENT_ENDED_MESSAGE
 from ..ids import new_job_id
 from ..limits import Limit
-from ..models import NEVER, ExecutionError, Job, Page, ScheduleState
+from ..models import NEVER, ExecutionError, Job, Page, ScheduleState, Step
 from ..retention import KEEP_EVERYTHING, RetentionPolicy
 from ..status import ExecutionStatus, JobStatus
 
@@ -1615,3 +1615,348 @@ class BackendContract:
         )
         self.assertEqual(await self.reap_after_the_lease(), 0)
         self.assertEqual(len(await self.claim(queues=("success",))), 1)
+
+    async def step_names(self, job: Job) -> list[str]:
+        return [step.name for step in await self.backend.steps(job.id)]
+
+    async def one_step(self, job: Job, name: str) -> Step:
+        [step] = [found for found in await self.backend.steps(job.id) if found.name == name]
+        return step
+
+    async def claimed_again(self, job: Job, worker: str = "worker-b") -> Job:
+        self.assertTrue(await self.backend.fail(job, ERROR, retry_at=self.clock.now()))
+        [again] = await self.claim(worker=worker)
+        return again
+
+    async def test_a_started_step_is_kept_with_the_claim_and_the_time_it_started(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=2)
+        self.assertEqual(await self.backend.steps(job.id), [])
+        self.clock.advance(5)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertEqual(
+            await self.backend.steps(job.id),
+            [Step(job.id, "fetch", done=False, starts=1, claim=1, started_at=START + 5)],
+        )
+
+    async def test_starting_a_step_twice_in_one_claim_counts_one_start(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.clock.advance(5)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        step = await self.one_step(job, "fetch")
+        self.assertEqual((step.starts, step.claim, step.started_at), (1, 1, START))
+
+    async def test_a_later_claim_starts_an_unfinished_step_again_and_finds_what_it_saved(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=3)
+        self.assertTrue(await self.backend.start_step(job, "import"))
+        self.assertTrue(await self.backend.save_step(job, "import", b"500"))
+        self.clock.advance(5)
+        again = await self.claimed_again(job)
+        self.assertEqual(await self.one_step(again, "import"), Step(
+            job.id, "import", done=False, starts=1, claim=1, started_at=START, value=b"500"
+        ))
+        self.assertTrue(await self.backend.start_step(again, "import"))
+        self.assertEqual(await self.one_step(again, "import"), Step(
+            job.id, "import", done=False, starts=2, claim=2, started_at=START, value=b"500"
+        ))
+
+    async def test_a_finished_step_keeps_its_value_and_the_time_it_ended(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"cursor"))
+        self.clock.advance(5)
+        self.assertTrue(await self.backend.save_step(job, "fetch", b'{"id": 7}', done=True))
+        self.assertEqual(await self.one_step(job, "fetch"), Step(
+            job.id, "fetch", done=True, starts=1, claim=1, started_at=START,
+            finished_at=START + 5, value=b'{"id": 7}',
+        ))
+
+    async def test_a_step_can_finish_with_no_value(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "email"))
+        self.assertTrue(await self.backend.save_step(job, "email", b"half"))
+        self.assertTrue(await self.backend.save_step(job, "email", None, done=True))
+        step = await self.one_step(job, "email")
+        self.assertEqual((step.done, step.value), (True, None))
+
+    async def test_finishing_a_step_twice_is_true_and_keeps_it_finished(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"1", done=True))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"1", done=True))
+        step = await self.one_step(job, "fetch")
+        self.assertEqual((step.done, step.value, step.starts), (True, b"1", 1))
+
+    async def test_a_finished_step_is_left_alone_by_a_later_start_and_a_later_save(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=2)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"1", done=True))
+        finished = await self.one_step(job, "fetch")
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"2"))
+        again = await self.claimed_again(job)
+        self.assertTrue(await self.backend.start_step(again, "fetch"))
+        self.assertFalse(await self.backend.save_step(again, "fetch", b"2"))
+        self.assertEqual(await self.one_step(again, "fetch"), finished)
+
+    async def test_saving_a_step_that_never_started_is_false_and_writes_nothing(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1"))
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1", done=True))
+        self.assertEqual(await self.backend.steps(job.id), [])
+
+    async def test_steps_are_listed_in_the_order_they_first_started(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=2)
+        for name in ("zeta", "alpha", "mid"):
+            self.assertTrue(await self.backend.start_step(job, name))
+            self.clock.advance(1)
+        again = await self.claimed_again(job)
+        self.assertTrue(await self.backend.start_step(again, "zeta"))
+        self.assertTrue(await self.backend.start_step(again, "first-of-the-second-claim"))
+        self.assertEqual(
+            await self.step_names(job), ["zeta", "alpha", "mid", "first-of-the-second-claim"]
+        )
+
+    async def test_steps_started_at_the_same_instant_are_listed_by_name(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        for name in ("b", "a", "c"):
+            self.assertTrue(await self.backend.start_step(job, name))
+        self.assertEqual(await self.step_names(job), ["a", "b", "c"])
+
+    async def test_a_step_is_refused_to_a_worker_that_no_longer_holds_the_job(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=3)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        again = await self.claimed_again(job)
+        self.assertFalse(await self.backend.start_step(job, "email"))
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1", done=True))
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1"))
+        self.assertFalse(await self.backend.start_step(replace(again, worker_id="worker-c"), "email"))
+        self.assertEqual(
+            await self.backend.steps(job.id),
+            [Step(job.id, "fetch", done=False, starts=1, claim=1, started_at=START)],
+        )
+        self.assertTrue(await self.backend.start_step(again, "email"))
+
+    async def test_a_step_is_refused_to_an_earlier_claim_of_the_worker_that_holds_the_job(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=3)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        again = await self.claimed_again(job, worker=job.worker_id)
+        self.assertTrue(await self.backend.start_step(again, "fetch"))
+        self.assertFalse(await self.backend.start_step(job, "email"))
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1", done=True))
+        self.assertFalse(await self.backend.save_step(job, "fetch", b"1"))
+        self.assertEqual(
+            await self.backend.steps(job.id),
+            [Step(job.id, "fetch", done=False, starts=2, claim=again.claims, started_at=START)],
+        )
+
+    async def test_a_step_is_refused_once_the_job_is_cancelled_released_reaped_or_ended(self):
+        self.requires("steps")
+        endings = {
+            "cancelled": lambda job: self.backend.cancel(job.id),
+            "released": lambda job: self.backend.release(job),
+            "handed back": lambda job: self.backend.hand_back(job),
+            "reaped": lambda job: self.reap_after_the_lease(),
+            "succeeded": lambda job: self.backend.complete(job, None),
+            "failed": lambda job: self.backend.fail(job, ERROR, None),
+            "to be retried": lambda job: self.backend.fail(job, ERROR, START + 3600),
+        }
+        for ending, end in endings.items():
+            with self.subTest(ending=ending):
+                await self.enqueue(queue=ending, max_attempts=2)
+                [job] = await self.claim(queues=(ending,))
+                self.assertTrue(await self.backend.start_step(job, "fetch"))
+                self.assertTrue(await end(job))
+                self.assertFalse(await self.backend.start_step(job, "email"))
+                self.assertFalse(await self.backend.save_step(job, "fetch", b"1"))
+                self.assertFalse(await self.backend.save_step(job, "fetch", b"1", done=True))
+                step = await self.one_step(job, "fetch")
+                self.assertEqual((step.done, step.value), (False, None))
+
+    async def test_a_step_is_refused_to_a_job_that_was_never_claimed_or_is_not_stored(self):
+        self.requires("steps")
+        queued = await self.enqueue()
+        missing = make_job(worker_id="worker-a", claims=1)
+        for job in (replace(queued, worker_id="worker-a", claims=1), missing):
+            self.assertFalse(await self.backend.start_step(job, "fetch"))
+            self.assertFalse(await self.backend.save_step(job, "fetch", b"1", done=True))
+            self.assertEqual(await self.backend.steps(job.id), [])
+
+    async def test_steps_keep_names_and_values_that_look_like_separators(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        names = ["a|b", "a:b", "m:x", "v:x", "batch/3", "né\n=,", " "]
+        value = b'|1|2|\n=,\x00\xff{"a": "b|c"}'
+        for name in names:
+            self.assertTrue(await self.backend.start_step(job, name))
+            self.assertTrue(await self.backend.save_step(job, name, value, done=name != "a|b"))
+        found = {step.name: step for step in await self.backend.steps(job.id)}
+        self.assertEqual(set(found), set(names))
+        self.assertEqual({step.value for step in found.values()}, {value})
+        self.assertEqual([name for name in names if not found[name].done], ["a|b"])
+
+    async def test_an_empty_value_is_not_no_value(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"", done=True))
+        self.assertEqual((await self.one_step(job, "fetch")).value, b"")
+
+    async def test_the_steps_of_one_job_are_not_those_of_another(self):
+        self.requires("steps")
+        first = await self.claimed_one()
+        second = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(first, "fetch"))
+        self.assertTrue(await self.backend.save_step(first, "fetch", b"1", done=True))
+        self.assertFalse(await self.backend.save_step(second, "fetch", b"2", done=True))
+        self.assertTrue(await self.backend.start_step(second, "fetch"))
+        self.assertEqual((await self.one_step(first, "fetch")).done, True)
+        self.assertEqual((await self.one_step(second, "fetch")).done, False)
+
+    async def test_steps_outlast_a_retry_and_a_requeue_of_the_failed_job(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=2)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"1", done=True))
+        self.assertTrue(await self.backend.start_step(job, "email"))
+        again = await self.claimed_again(job)
+        self.assertTrue(await self.backend.fail(again, ERROR, None))
+        self.assertEqual(await self.step_names(job), ["email", "fetch"])
+        self.assertTrue(await self.backend.requeue(job.id))
+        [third] = await self.claim(worker="worker-c")
+        self.assertTrue(await self.backend.start_step(third, "email"))
+        steps = {step.name: step for step in await self.backend.steps(job.id)}
+        self.assertEqual((steps["fetch"].done, steps["fetch"].value), (True, b"1"))
+        self.assertEqual((steps["email"].starts, steps["email"].claim), (2, third.claims))
+
+    async def test_delete_takes_the_steps_with_the_job(self):
+        self.requires("steps")
+        job = await self.claimed_one(max_attempts=2)
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.fail(job, ERROR, retry_at=START + 600))
+        self.assertTrue(await self.backend.delete(job.id))
+        self.assertEqual(await self.backend.steps(job.id), [])
+        again = await self.backend.enqueue(make_job(id=job.id))
+        self.assertEqual(await self.backend.steps(again.id), [])
+        [claimed] = await self.claim()
+        self.assertTrue(await self.backend.start_step(claimed, "fetch"))
+        self.assertEqual((await self.one_step(claimed, "fetch")).starts, 1)
+
+    async def test_purge_takes_the_steps_with_the_job(self):
+        self.requires("steps")
+        self.requires("retention")
+        old = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(old, "fetch"))
+        self.assertTrue(await self.backend.save_step(old, "fetch", b"1", done=True))
+        self.assertTrue(await self.backend.complete(old, None))
+        self.clock.advance(900)
+        kept = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(kept, "fetch"))
+        self.assertTrue(await self.backend.complete(kept, None))
+        self.assertEqual(await self.backend.purge(pruning(success=50), START + 910), 1)
+        self.assertEqual(await self.backend.steps(old.id), [])
+        self.assertEqual(await self.step_names(kept), ["fetch"])
+
+    async def test_a_job_sent_with_steps_holds_them_as_they_are(self):
+        self.requires("steps")
+        job = make_job()
+        steps = [
+            Step(job.id, "fetch", True, 2, 3, START - 50, START - 40, b"1"),
+            Step(job.id, "email", False, 1, 3, START - 30, None, b"half"),
+            Step(job.id, "plain", False, 1, 3, START - 20),
+        ]
+        stored = await self.backend.enqueue_stepped(job, steps)
+        self.assertEqual(stored.id, job.id)
+        self.assertEqual(await self.backend.steps(job.id), steps)
+
+    async def test_a_job_sent_with_steps_is_claimed_with_all_of_them(self):
+        self.requires("steps")
+        job = make_job(max_attempts=2)
+        steps = [
+            Step(job.id, f"n{number:03}", True, 1, 1, START - 50 + number / 1000, START, b"1")
+            for number in range(300)
+        ]
+        sending = asyncio.ensure_future(self.backend.enqueue_stepped(job, steps))
+        seen = []
+        while not sending.done():
+            for claimed in await self.claim():
+                seen.append(len(await self.backend.steps(claimed.id)))
+            await asyncio.sleep(0)
+        await sending
+        for claimed in await self.claim():
+            seen.append(len(await self.backend.steps(claimed.id)))
+        self.assertEqual(seen, [300])
+
+    async def test_steps_sent_again_leave_the_ones_the_store_already_has(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        self.assertTrue(await self.backend.start_step(job, "fetch"))
+        self.assertTrue(await self.backend.save_step(job, "fetch", b"2", done=True))
+        recorded = await self.one_step(job, "fetch")
+        copies = [
+            Step(job.id, "fetch", False, 4, 9, START - 50, None, b"1"),
+            Step(job.id, "email", True, 1, 1, START - 30, START - 20),
+        ]
+        stored = await self.backend.enqueue_stepped(replace(job, status=JobStatus.QUEUED), copies)
+        self.assertEqual(stored.id, job.id)
+        self.assertEqual(await self.one_step(job, "fetch"), recorded)
+        self.assertEqual(await self.one_step(job, "email"), copies[1])
+
+    async def test_a_job_that_meets_its_key_leaves_its_steps_behind(self):
+        self.requires("steps")
+        self.requires("dedup")
+        standing = await self.enqueue(dedup_key="invoice:1")
+        job = make_job(dedup_key="invoice:1")
+        stored = await self.backend.enqueue_stepped(
+            job, [Step(job.id, "fetch", True, 1, 1, START - 50, START - 40, b"1")]
+        )
+        self.assertEqual(stored.id, standing.id)
+        self.assertEqual(await self.backend.steps(standing.id), [])
+        self.assertEqual(await self.backend.steps(job.id), [])
+
+    async def test_a_claim_of_a_job_sent_with_steps_takes_them_up(self):
+        self.requires("steps")
+        job = make_job(max_attempts=2)
+        await self.backend.enqueue_stepped(
+            job,
+            [
+                Step(job.id, "fetch", True, 1, 1, START - 50, START - 40, b"1"),
+                Step(job.id, "email", False, 1, 1, START - 30),
+            ],
+        )
+        [claimed] = await self.claim()
+        self.assertEqual(claimed.claims, 1)
+        self.assertTrue(await self.backend.start_step(claimed, "email"))
+        self.assertTrue(await self.backend.save_step(claimed, "email", None, done=True))
+        steps = {step.name: step for step in await self.backend.steps(job.id)}
+        self.assertEqual([steps[name].done for name in ("fetch", "email")], [True, True])
+
+    async def test_steps_started_at_once_by_one_holder_are_all_kept(self):
+        self.requires("steps")
+        job = await self.claimed_one()
+        names = [f"batch:{number}" for number in range(40)]
+        started = await asyncio.gather(*(self.backend.start_step(job, name) for name in names))
+        saved = await asyncio.gather(
+            *(self.backend.save_step(job, name, name.encode(), done=True) for name in names)
+        )
+        self.assertEqual((all(started), all(saved)), (True, True))
+        steps = await self.backend.steps(job.id)
+        self.assertEqual(sorted(step.name for step in steps), sorted(names))
+        self.assertEqual({step.value.decode() == step.name for step in steps}, {True})
+
+    async def test_a_store_without_steps_lists_none(self):
+        if self.backend.capabilities.steps:
+            raise unittest.SkipTest("the backend keeps steps")
+        job = await self.claimed_one()
+        self.assertEqual(await self.backend.steps(job.id), [])

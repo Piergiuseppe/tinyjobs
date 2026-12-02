@@ -619,7 +619,7 @@ class PostgresVerificationTests(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(POSTGRES_URL, autocommit=True) as connection:
-            for table in ("executions", "jobs", "schedules", "meta", "ran"):
+            for table in ("steps", "executions", "jobs", "schedules", "meta", "ran"):
                 connection.execute(f'DROP TABLE IF EXISTS "{prefix}_{table}" CASCADE')
 
 

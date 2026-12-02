@@ -18,6 +18,7 @@ Contents:
 - [The scheduler](#the-scheduler)
 - [Execution model](#execution-model)
 - [Limits](#limits)
+- [Steps](#steps)
 - [Retries](#retries)
 - [Results](#results)
 - [The dashboard](#the-dashboard)
@@ -711,6 +712,11 @@ class Backend(Protocol):
     async def list(self, *, status: JobStatus | None = None, queue: str | None = None,
                    limit: int = 100, cursor: str | None = None) -> Page: ...
     async def executions(self, job_id: str) -> list[Execution]: ...
+    async def steps(self, job_id: str) -> list[Step]: ...
+    async def start_step(self, job: Job, name: str) -> bool: ...
+    async def save_step(self, job: Job, name: str, value: bytes | None,
+                        done: bool = False) -> bool: ...
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job: ...
     async def counts_by_status(self) -> dict[str, int]: ...
     async def stats(self, now: float) -> Stats: ...
 
@@ -838,6 +844,7 @@ class Capabilities:
     result_ttl: bool = False
     limits: bool = False
     after: bool = False
+    steps: bool = False
 ```
 
 A store names only what differs from the defaults, so a capability added later leaves it as it was.
@@ -849,6 +856,7 @@ Requesting an unsupported feature raises at *enqueue* time with a clear message,
 refuses a store without it at start, since enqueue is not where the limit would be lost.
 `after` says the store keeps a job sent with `after=` waiting and settles it when its parent ends;
 without it the enqueue raises.
+`steps` says the store records [steps](#steps); without it a task that calls `step` fails.
 `loop_bound` is not a feature but a constraint: a backend whose connections belong to the event loop
 that opened them, as an asyncio Redis or Postgres client's do, sets it, and the app opens it on the
 facade's loop and routes every call there (see [Async core, sync facade](#async-core-sync-facade)).
@@ -935,8 +943,8 @@ in 11 of 60 tries, so the switch is retried until `busy_timeout` runs out.
 
 ### Tables and the prefix
 
-The five tables are `tinyjobs_jobs`, `tinyjobs_executions`, `tinyjobs_schedules`,
-`tinyjobs_meta` and `tinyjobs_limits`, with the empty `tinyjobs_install_lock` beside them, the indexes
+The six tables are `tinyjobs_jobs`, `tinyjobs_executions`, `tinyjobs_schedules`,
+`tinyjobs_meta`, `tinyjobs_limits` and `tinyjobs_steps`, with the empty `tinyjobs_install_lock` beside them, the indexes
 `tinyjobs_jobs_claim` and so on, and `prefix=` renames them all, as on
 Postgres and Redis, so several apps share one file and a file shared with an application's own
 tables, which a transactional enqueue needs, collides with nothing: `jobs` and `meta` are names an
@@ -1198,8 +1206,12 @@ apps on two servers whose times differ by more than a second raises instead of m
 ### Where the limits are
 
 - **Persistence is Redis's job.** On its default snapshots a crash loses everything since the last
-  one, which in testing was the whole queue. `appendonly yes` with the default `everysec` lost nothing
-  when Redis was killed mid-run. The Redis page says so where people will read it.
+  one, which in testing was the whole queue. `appendonly yes` with the default `everysec` keeps the queue
+  when Redis is killed mid-run, and on Linux lost no acknowledged write in 18 kills under load. What
+  `everysec` leaves open is the last second or two when the machine goes down, and it showed in
+  Docker Desktop on macOS, where Redis killed 27 times lost 898 step writes it had acknowledged, all
+  within two seconds of a kill, and none in 36 kills with `appendfsync always`. The Redis page says
+  so where people will read it.
 - **One hash slot.** The hash tag puts every key in the same slot, which is what lets a script touch
   them all. It runs on a single Redis or a primary with replicas; a cluster would hold the queue on one
   node.
@@ -1231,14 +1243,15 @@ when a `postgres://` or `postgresql://` URL is used. It runs on psycopg 3's asyn
 
 ### Tables
 
-Five tables, named after the prefix and optionally inside a `schema=`: `<prefix>_jobs`,
-`<prefix>_executions`, `<prefix>_schedules`, `<prefix>_meta` and `<prefix>_limits`, with the same
+Six tables, named after the prefix and optionally inside a `schema=`: `<prefix>_jobs`,
+`<prefix>_executions`, `<prefix>_schedules`, `<prefix>_meta`, `<prefix>_limits` and
+`<prefix>_steps`, with the same
 columns as SQLite except that `<prefix>_limits` also carries the `running` count of each task.
 Before `setup` reads any of them it finds them in the catalog, along the schemas the connection's
 `search_path` named when the pool opened, passing over a table of a tinyjobs name that a role it
 does not trust owns, or sits in a schema such a role owns, when a trusted one of that name comes later
 on the path, with a warning naming the schema, so a role allowed to create schemas cannot stop new
-processes by planting one earlier. It checks that all five sit in one schema and that the
+processes by planting one earlier. It checks that all six sit in one schema and that the
 tables and the schema belong to the connecting role or to a role that can become it (`SET` on
 Postgres 16 and later, membership before), and that no role inherits the privileges of without
 being able to become it too; a schema owned by `pg_database_owner` counts as the database owner's. Postgres runs a trigger, a policy or a view's function with the privileges of the
@@ -2561,6 +2574,96 @@ is sent, so the child is placed queued and runs at once, or is placed cancelled.
 still queued, because it is delayed or has a retry ahead, leaves the child waiting like anywhere
 else, until a drain or a worker finds the parent due and runs both in order.
 
+## Steps
+
+```python
+@app.task(max_attempts=5)
+def onboard(user_id: int) -> None:
+    profile = step("fetch", fetch_profile, user_id)
+    step("email", send_welcome, profile["email"])
+    mark_onboarded(user_id)
+```
+
+A retry runs the task from its first line, which is the right default and the wrong one for a task
+whose first lines already left the building. A step is a call the job remembers: one row per job
+and name, holding whether it finished and what it returned. A retry that reaches a finished step
+gets the recorded value and the function is not called.
+
+**Names, not positions.** Systems that replay a log match the nth call of this run with the nth
+call of the last, and so ask the code between calls to be deterministic and a deploy not to
+reorder it. tinyjobs keeps no log and replays nothing: the function runs again from the top, and
+each step looks itself up by the name it was given. Steps can be added, removed and moved between
+two attempts; the one thing a name must not do is change meaning. A name is used once per attempt,
+so a loop composes it from the item's id, and a step inside a step gets both names, which makes
+the inner one skippable on its own when the outer one is run again.
+
+**Started is recorded before the call.** Recording only the result would leave the next attempt
+unable to tell a step that never ran from one that ran and was cut off, and the second is the
+case that sends an email twice. So the store is told the step has started, and the call waits for
+that write. The next attempt reads `interrupted` and a `key`, the job's id and the step's name, and
+the function decides: ask the provider, repeat with the same key, or give up. A function that
+raised leaves the same mark as a worker that died, on purpose: an exception does not say whether
+the request arrived. The two writes do not weigh the same. A lost "finished" is safe, the step
+reads as interrupted and is checked; a lost "started" would run the step again as if for the
+first time, so it is never batched or deferred. `starts` counts the claims that started a step
+and is raised once per claim, so a statement sent twice after a lost answer counts once.
+
+**The value comes back from the store.** `step` returns what it decoded from what it stored, on
+the first run too. A value the codec changes, or cannot hold, then shows on the first run and
+not only on the retry that nobody watches, and both runs hand the next line the same thing. A
+value that cannot be encoded, or is over `max_result_bytes`, ends the job as a result does, with
+no retry, because the function has run.
+
+**Every write is fenced.** A step is started, saved and finished only while the job is running
+under the worker and the claim that the attempt holds, the same test an outcome passes. This is
+what makes steps safe beside the things at-least-once allows: an attempt that outlived its lease,
+or a thread left running past its timeout, is refused at its next step and raises `JobLostError`
+instead of doing the work a second time beside the attempt that replaced it, and a cancelled job
+stops at the next step it would run, which a running job otherwise never does. A step already
+recorded writes nothing, so it is not refused: an attempt that lost the job still reads its value,
+which costs a retry no write and no read per skipped step. On Postgres the write locks the job's
+row `FOR SHARE` while it checks the holder: a subquery would read the job as it was when the
+statement began, and a write that then waited for its step's row was accepted after the reaper had
+given the job to another attempt, which had read the step as unfinished and ran it again. With the
+lock the reaper, which skips locked rows, takes the job on its next pass. A save still on its way
+when its step finishes is refused by the store and raises `StepError`, not `JobLostError`: the
+attempt holds its job. The claim the writes are fenced by is the attempt's own copy, out of the task's reach, so a task
+that refreshes `current_job` after losing the job does not take the next holder's place. The
+refusal is remembered for
+the attempt, so a task that caught the error is refused again at every later step without a call
+to the store.
+
+**Progress inside a step** is the same row: `save(value)` writes the value while the step is not
+finished and the next attempt reads it as `saved`, so a step over ten thousand rows resumes from
+its last batch. The result replaces it when the step finishes.
+
+**Where it lives.** SQLite and Postgres add a `steps` table keyed by job and name, with a foreign
+key that deletes a job's steps with it; Redis adds a hash per job, two fields per step, deleted by
+the same function that deletes the job. The attempt reads its job's steps once, at its first step,
+and after that knows them: it is the only writer, and when it is not, the fence says so. A job
+that calls no step makes no call. `tinyjobs move` reads a job's steps and writes them to the new
+store with the job, through `enqueue_stepped`, the one write that is not fenced. Job and steps go
+in one transaction, or one script on Redis: sent one after the other, a move that stopped between
+the two, or was only slow, left a job the workers of the new store took without its steps, which
+ran again what had finished, and no later run could repair it. Sent again, it adds the steps the
+new store lacks and never changes one it has, so a move run again cannot undo what a worker there
+recorded since.
+
+Step values stay as long as the job. Dropping them when the job succeeds would cost every
+completion a statement, or need a second call that a crash could skip; a job that failed needs
+them for the retry by hand; and retention already bounds both.
+
+**Beside the release before.** The store's layout grows and no older statement changes meaning, so
+`compatible_since` stays where it was and a 0.20 process works on an upgraded store. It deletes
+jobs without knowing their steps: the foreign key takes them on SQLite and Postgres, and on Redis
+the retention sweep of a current worker looks through the jobs that recorded a step, oldest
+look first and no more per sweep than it would prune, and drops the steps of those that are gone.
+
+**What it is not.** No timer that outlives the worker, no waiting on an event, no child workflows,
+no per-step retry policy, no compensation run for you. `Retry(in_=...)` after the finished steps is
+the wait, a loop inside the function is the per-step retry, and the rest is where a queue turns
+into an engine with a history to keep.
+
 ## Retries
 
 ```python
@@ -3442,6 +3545,10 @@ kept the row where it was. Keeping the promise includes keeping the tables, colu
 the previous minor checks at setup, since a process working beside a newer store creates nothing, and
 on Postgres verifies what it knows.
 
+Version 7 on SQLite, 4 on Postgres and 5 on Redis add the steps: a table on the SQL stores, created
+beside the others with no change to them, and on Redis a hash per job and the set of jobs that have
+one. `compatible_since` stays at 6, 3 and 4, so 0.20 runs beside 0.21.
+
 Upgrading to 0.14 is a stop-the-world step as well, for the application processes that enqueue
 too, since a 0.13 process left running works on tables that are no longer there, as
 [SQLite](sqlite.md) spells out; a 0.13 process started afterwards refuses the stub before running
@@ -3683,6 +3790,11 @@ verb it needed.
 **v0.20, the job inside its task**
 `current_job` made public: the variable the worker already set for `takes_context` is exported
 and documented, so a task can read the id of the job it runs as and use it as an idempotency key.
+
+**v0.21, steps**
+`step` and `astep`: a call inside a job that is recorded with it, so a retry skips what finished and
+is told what was cut off, with progress saved inside a step, on every store and in every kind of
+task. The store grows a table and four verbs, and the release before keeps working beside it.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After

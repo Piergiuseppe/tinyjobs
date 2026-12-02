@@ -52,7 +52,9 @@ Provisional:
 - A release that changes a store's layout upgrades it on the first call. Upgrading to 0.17 itself
   needed every process stopped; every release after it keeps the previous minor release working
   beside it unless its upgrade note says otherwise, so a rolling deploy from one minor to the next
-  needs no stop. The upgrade notes are in the changelog, under *Upgrading*.
+  needs no stop. The upgrade notes are in the changelog, under *Upgrading*. A feature that a
+  release adds works once every process has it: a 0.20 worker cannot import a tasks module that
+  imports `step`, so deploy tasks with steps once every worker runs 0.21.
 - A process of a release that a store no longer allows is refused when it starts: every call
   raises and nothing is written. From 0.18 the error is `tinyjobs.NewerStoreError`, and a command
   prints it and exits with status 2; older releases raise a `RuntimeError`. A process already

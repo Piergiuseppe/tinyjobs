@@ -39,6 +39,16 @@ def add(number, other):
     return number + other
 
 
+@app.task(name="upgrade.stepped", max_attempts=2, retry_base=0, retry_jitter=False)
+def stepped():
+    from tinyjobs import current_job, step
+
+    step("fetch", lambda: 7)
+    if current_job.get().attempts == 1:
+        raise ConnectionError("down")
+    step("email", lambda: None)
+
+
 def versions():
     from importlib import import_module
 
@@ -70,6 +80,11 @@ try:
     elif action == "results":
         found = [app.get(job_id) for job_id in json.loads(sys.argv[4])]
         print(json.dumps([[str(job.status), job.result()] for job in found]))
+    elif action == "stepped":
+        job = stepped.enqueue()
+        app.drain()
+        steps = [[found.name, found.done, found.starts] for found in app.steps(job.id)]
+        print(json.dumps([job.id, str(app.get(job.id).status), steps]))
     elif action == "counts":
         print(json.dumps(app.counts()))
 finally:
@@ -196,6 +211,10 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran(), list(range(80 + RACED)))
         self.assertEqual(old.run(url, prefix, "counts"), {"success": 80 + RACED})
         self.assertEqual(new.run(url, prefix, "counts"), {"success": 80 + RACED})
+        job_id, status, steps = new.run(url, prefix, "stepped")
+        self.assertEqual((status, steps), ("success", [["fetch", True, 1], ["email", True, 1]]))
+        self.assertEqual(old.run(url, prefix, "results", json.dumps([job_id])), [["success", None]])
+        self.assertEqual(old.run(url, prefix, "counts"), {"success": 81 + RACED})
 
     def sqlite_version(self, prefix: str) -> int:
         with sqlite3.connect(self.root / "jobs.db") as connection:

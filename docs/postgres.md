@@ -10,7 +10,7 @@ app = TinyJobs("postgresql://app@localhost/shop", prefix="billing", schema="jobs
 ```
 
 The same tasks, workers, cron, hooks, `stats` and `check` again. The tables (`tinyjobs_jobs`,
-`tinyjobs_executions`, `tinyjobs_schedules`, `tinyjobs_meta`) are created on first connect, and any
+`tinyjobs_executions`, `tinyjobs_schedules`, `tinyjobs_meta`, `tinyjobs_limits`, `tinyjobs_steps`) are created on first connect, and any
 number of processes can start at once. Every machine keeps the server's time, as on Redis. An idle
 worker is woken by `LISTEN`/`NOTIFY` and starts a new job in a few milliseconds instead of at its next
 poll; `notify=False` turns that off.

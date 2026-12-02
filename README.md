@@ -132,6 +132,7 @@ finish before it exits. Leave out `worker=True` to run the workers elsewhere.
 | Limits | `concurrency=2` caps a task at two running jobs across every worker, `rate="10/m"` spaces its starts, both kept in the store |
 | Crash recovery | leases and heartbeats, so a killed worker's jobs come back |
 | Idempotency | `current_job.get()` gives a task the job it runs as, with an id that is the same on every attempt |
+| Steps | `step("email", send, to)` records a call inside a job, so a retry skips what finished and is told what was cut off |
 | Transactional enqueue | on SQLite and Postgres, a job sent with your connection as `tx` commits or rolls back with your own transaction |
 | Attempt history | every attempt is a row, with its traceback and timings |
 | Retention | old jobs are pruned, so the database plateaus instead of growing |

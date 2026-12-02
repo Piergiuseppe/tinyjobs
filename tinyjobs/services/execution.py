@@ -6,10 +6,10 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Callable
 
 from ..clock import Clock
-from ..current import current_job
 from ..exceptions import ExecutorClosedError, ForcedInterrupt, ResultError
 from ..executors import ExecutorResolver
 from ..models import Job
+from ..steps import attempting
 from .hooks import Hooks
 from .lifecycle import JobLifecycleService
 from .serialization import SerializationService
@@ -51,11 +51,8 @@ class ExecutionService:
         settling: Callable[[], None] | None = None,
         settled: Callable[[], None] | None = None,
     ) -> Attempt:
-        token = current_job.set(replace(job))
-        try:
+        with attempting(replace(job)):
             return await self._attempt(job, task, executors, held_until, settling, settled)
-        finally:
-            current_job.reset(token)
 
     async def _attempt(
         self,

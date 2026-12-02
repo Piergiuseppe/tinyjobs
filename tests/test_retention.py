@@ -231,6 +231,7 @@ class MigrationTests(unittest.TestCase):
                 "tinyjobs_executions",
                 "tinyjobs_schedules",
                 "tinyjobs_limits",
+                "tinyjobs_steps",
             },
         )
         names = self.indexes(path)
@@ -339,7 +340,7 @@ class MigrationTests(unittest.TestCase):
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()[0]
         handle.close()
-        self.assertEqual(int(stub), 6)
+        self.assertEqual(int(stub), 7)
         self.assertGreater(int(stub), 3)
 
     def test_a_legacy_file_is_only_migrated_into_the_default_prefix(self):
@@ -455,7 +456,7 @@ class MigrationTests(unittest.TestCase):
         ).fetchone()[0]
         schema = dict(handle.execute("SELECT name, sql FROM sqlite_master WHERE name LIKE 'tinyjobs%'"))
         handle.close()
-        self.assertEqual(int(version), 6)
+        self.assertEqual(int(version), 7)
         self.assertIn("tinyjobs_limits", schema)
         self.assertIn("WHERE status = 'held'", schema["tinyjobs_jobs_held"])
         self.assertIn("WHERE status = 'running'", schema["tinyjobs_jobs_running_by_task"])

@@ -5,10 +5,11 @@ from dataclasses import dataclass, field, replace
 from threading import Event
 from typing import Any, Callable, Sequence
 
+from .backends.base import Backend
 from .backends.loader import in_memory
 from .exceptions import ConfigurationError
 from .ids import new_job_id
-from .models import Job, JobPayload
+from .models import Job, JobPayload, Step
 from .status import JobStatus
 
 MOVABLE = (JobStatus.QUEUED, JobStatus.HELD, JobStatus.WAITING)
@@ -33,6 +34,7 @@ NEEDS_AFTER = "run after another job, which the new store cannot do"
 NEEDS_DEDUP = "hold a deduplication key, which the new store cannot do"
 NEEDS_DELAYED = "are scheduled for later, which the new store cannot do"
 TOO_LARGE = "carry a payload larger than the new store takes"
+NEEDS_STEPS = "have steps recorded, which the new store cannot keep"
 
 SAME_STORE_MESSAGE = (
     "{old} and {new} are one store under two addresses, so there is nothing to move; "
@@ -175,6 +177,7 @@ class Move:
         self._say = say
         self._stands_for: dict[str, str] = {}
         self._doubled: set[str] = set()
+        self._steps: dict[str, list[Step]] = {}
         self._report = Report(old_name, new_name, dry_run=dry_run)
         self.through = False
 
@@ -302,6 +305,7 @@ class Move:
 
     def _move(self, families: Sequence[Sequence[str]]) -> None:
         report = self._report
+        self._steps.clear()
         ready, changed = self._on(self._old, lambda: self._read(families))
         if changed:
             copied = self._copies(list(changed))
@@ -342,12 +346,22 @@ class Move:
                 report.behind += len(family)
                 continue
             freed = [replace(jobs[0], after=None), *jobs[1:]]
+            await self._read_steps(freed)
             reason = self._refused(freed)
             if reason:
                 report.unsupported[reason] = report.unsupported.get(reason, 0) + len(family)
                 continue
             ready.append(freed)
         return ready, changed
+
+    async def _read_steps(self, jobs: Sequence[Job]) -> None:
+        backend = self._old.backend
+        if not backend.capabilities.steps:
+            return
+        for job in jobs:
+            steps = await backend.steps(job.id) if job.claims else []
+            if steps:
+                self._steps[job.id] = steps
 
     def _refused(self, jobs: Sequence[Job]) -> str | None:
         capabilities = self._new.backend.capabilities
@@ -362,15 +376,23 @@ class Move:
                 return NEEDS_DELAYED
             if limit is not None and len(job.payload) > limit:
                 return TOO_LARGE
+            if job.id in self._steps and not capabilities.steps:
+                return NEEDS_STEPS
         return None
 
     async def _copy(self, families: Sequence[Sequence[Job]]) -> None:
         backend = self._new.backend
         for family in families:
             for job in family:
-                stored = await backend.enqueue(_fresh(job, self._stands_for))
+                stored = await self._sent(backend, _fresh(job, self._stands_for))
                 if stored.id != job.id:
                     self._stands_for[job.id] = stored.id
+
+    async def _sent(self, backend: Backend, job: Job) -> Job:
+        steps = self._steps.get(job.id)
+        if steps:
+            return await backend.enqueue_stepped(job, steps)
+        return await backend.enqueue(job)
 
     async def _take(self, families: Sequence[Sequence[Job]]) -> None:
         report = self._report

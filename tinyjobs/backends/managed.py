@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable, Collection, Coroutine, Mapping, Seq
 from ..deadlines import Deadline, end_of_caller, final_left, under
 from ..exceptions import AppClosedError, EventLoopStoppedError
 from ..limits import Limit
-from ..models import Execution, ExecutionError, Finding, Job, Page, ScheduleState, Stats
+from ..models import Execution, ExecutionError, Finding, Job, Page, ScheduleState, Stats, Step
 from ..retention import RetentionPolicy
 from ..runtime import (
     CLOSED_MESSAGE,
@@ -320,6 +320,20 @@ class ManagedBackend:
 
     async def executions(self, job_id: str) -> list[Execution]:
         return await self._forward(self._inner.executions, job_id)
+
+    async def steps(self, job_id: str) -> list[Step]:
+        return await self._forward(self._inner.steps, job_id)
+
+    async def start_step(self, job: Job, name: str) -> bool:
+        return await self._forward(self._inner.start_step, job, name)
+
+    async def save_step(
+        self, job: Job, name: str, value: bytes | None, done: bool = False
+    ) -> bool:
+        return await self._forward(self._inner.save_step, job, name, value, done)
+
+    async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job:
+        return await self._forward(self._inner.enqueue_stepped, job, steps)
 
     async def reap_expired(self) -> int:
         return await self._forward(self._inner.reap_expired)

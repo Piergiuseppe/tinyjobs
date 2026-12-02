@@ -56,7 +56,16 @@ cancelled; `requeue` asks the parent again; and a waiting job holds its dedup ke
 placed cancelled does not, and stays out of the queued figures of `stats`. Without the capability
 `after=` raises at enqueue and those contract tests are skipped; one of them cancels a job with
 4,000 jobs waiting on it within `wide_cancel_seconds`, one second unless the test class sets
-another.
+another. A backend that records [steps](steps.md) declares `steps` and implements four methods.
+`start_step(job, name)` and `save_step(job, name, value, done)` write only while the job is
+running under the worker and the claim on `job`, and return False otherwise; `start_step` creates
+the step or, for one that is not done, raises `starts` once per claim; `save_step` replaces the
+value of a started step and refuses to reopen a done one. `steps(job_id)` lists them by first
+start, and `enqueue_stepped(job, steps)`, which `tinyjobs move` calls, stores the job as `enqueue`
+does and its steps as given in the same atomic write, so that no claim sees the job without them;
+for a job the store already holds it adds the steps that are missing and leaves the others as
+they are, and for a job that met its deduplication key it writes none. A job's steps go when the job is deleted or pruned. Without the capability
+`step` fails the job with `UnsupportedCapabilityError` and those contract tests are skipped.
 
 `tests/test_async_backend.py` in the repository holds `RamBackend`, an in-memory backend of about
 320 lines that passes the contract with the defaults and `retention`, if you want a template.

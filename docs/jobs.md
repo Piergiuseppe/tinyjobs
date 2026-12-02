@@ -147,9 +147,11 @@ returned, and it is the same on every attempt: a retry runs the same job again, 
 that follows a worker's death. That makes it the idempotency key to hand a provider when the
 arguments carry no natural one, so that a job that runs twice applies its effect once for as
 long as the provider remembers the key, which is what [at-least-once](guarantees.md) asks of a
-task. `job.attempts` is 1 on the first run and grows with each retry and with the run that follows
-a worker's death; a run handed back at a shutdown is not counted, so the next one sees the same
-number. `queue`, `dedup_key`, `max_attempts` and the other fields are there too.
+task. `job.attempts` is 1 on the first run and grows with each retry, with the run that follows
+a worker's death and with the one that follows a run a shutdown interrupted; a job a stopping
+worker had claimed and not started is not counted, so its run sees 1. A run interrupted by a
+shutdown is never the job's last: it goes back to the queue even with its attempts used, and
+`attempts` then passes `max_attempts`. `queue`, `dedup_key`, `max_attempts` and the other fields are there too.
 
 It works in an `async def` task, in a `def` task on its thread and in an
 [isolated](isolated-tasks.md) one in its job process, under `eager=True` and `app.drain()`, and in

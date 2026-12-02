@@ -5,6 +5,8 @@ from .schema import Tables
 
 ENDED = "parent.status IN ('failed', 'cancelled')"
 
+HELD = "id = ? AND status = 'running' AND worker_id = ? AND claims = ?"
+
 CHILD_EXPRESSIONS = {
     "status": (
         "CASE WHEN parent.status = 'success' THEN 'queued' "
@@ -258,6 +260,28 @@ TEMPLATES = {
         SELECT id, job_id, attempt, claim, status, worker_id, started_at,
                finished_at, error_type, traceback
           FROM {executions} WHERE job_id = ? ORDER BY claim ASC
+    """,
+    "select_steps": """
+        SELECT job_id, name, done, starts, claim, started_at, finished_at, value
+          FROM {steps} WHERE job_id = ? ORDER BY started_at ASC, name ASC
+    """,
+    "start_step": f"""
+        INSERT INTO {{steps}} (job_id, name, claim, started_at)
+        SELECT id, ?, claims, ? FROM {{jobs}} WHERE {HELD}
+        ON CONFLICT (job_id, name) DO UPDATE
+           SET starts = starts + (NOT done AND claim != excluded.claim),
+               claim = CASE WHEN done THEN claim ELSE excluded.claim END
+    """,
+    "save_step": f"""
+        UPDATE {{steps}}
+           SET value = ?, done = ?, finished_at = ?
+         WHERE job_id = ? AND name = ? AND (NOT done OR ?)
+           AND EXISTS (SELECT 1 FROM {{jobs}} WHERE {HELD})
+    """,
+    "copy_step": """
+        INSERT OR IGNORE INTO {steps}
+               (job_id, name, done, starts, claim, started_at, finished_at, value)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """,
     "count_by_status": "SELECT status, count(*) AS total FROM {jobs} GROUP BY status",
     "count_by_queue": """

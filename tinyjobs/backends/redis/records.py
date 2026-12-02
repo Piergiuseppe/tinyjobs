@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Sequence
 
-from ...models import Execution, Job, ScheduleState
+from ...models import Execution, Job, ScheduleState, Step
 from ...status import ExecutionStatus, JobStatus
 
 BINARY_FIELDS = ("payload", "result")
@@ -126,6 +126,47 @@ def execution_from(job_id: str, claim: bytes, encoded: bytes) -> Execution:
         traceback=data.get("traceback"),
         claim=int(claim),
     )
+
+
+STEP_FIELD = b"m:"
+STEP_VALUE = b"v:"
+
+
+def steps_from(job_id: str, raw: dict[bytes, bytes]) -> list[Step]:
+    steps = [
+        step_from(job_id, field[len(STEP_FIELD):], described, raw)
+        for field, described in raw.items()
+        if field.startswith(STEP_FIELD)
+    ]
+    return sorted(steps, key=lambda step: (step.started_at, step.name))
+
+
+def step_from(job_id: str, name: bytes, described: bytes, raw: dict[bytes, bytes]) -> Step:
+    done, starts, claim, started_at, finished_at = described.split(b"|")
+    return Step(
+        job_id=job_id,
+        name=name.decode(),
+        done=done == b"1",
+        starts=int(starts),
+        claim=int(claim),
+        started_at=float(started_at),
+        finished_at=float(finished_at) if finished_at else None,
+        value=raw.get(STEP_VALUE + name),
+    )
+
+
+def step_to_arguments(step: Step) -> list[Any]:
+    described = "|".join(
+        (
+            "1" if step.done else "0",
+            str(step.starts),
+            str(step.claim),
+            number(step.started_at),
+            "" if step.finished_at is None else number(step.finished_at),
+        )
+    )
+    present = "0" if step.value is None else "1"
+    return [step.name, described, present, step.value or b""]
 
 
 def schedule_from(raw: dict[bytes, bytes]) -> ScheduleState:

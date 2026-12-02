@@ -4,7 +4,7 @@ import re
 
 from ...exceptions import ConfigurationError
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 COMPATIBLE_SINCE = 6
 
@@ -18,7 +18,7 @@ NAME = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
 
 LEGACY_KINDS = ("jobs", "executions", "schedules", "meta")
 
-KINDS = (*LEGACY_KINDS, "limits")
+KINDS = (*LEGACY_KINDS, "limits", "steps")
 
 LEGACY_INDEXES = (
     "idx_jobs_claim",
@@ -53,6 +53,7 @@ class Tables:
         self.schedules = f"{prefix}_schedules"
         self.meta = f"{prefix}_meta"
         self.limits = f"{prefix}_limits"
+        self.steps = f"{prefix}_steps"
         self.lock = f"{prefix}_install_lock"
 
     def names(self) -> dict[str, str]:
@@ -149,6 +150,7 @@ def ddl(tables: Tables) -> tuple[str, ...]:
         """,
         *limit_statements(tables),
         waiting_index(tables),
+        steps_table(tables),
     )
 
 
@@ -157,6 +159,22 @@ def meta_table(tables: Tables) -> str:
         CREATE TABLE IF NOT EXISTS {tables.meta} (
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        )
+        """
+
+
+def steps_table(tables: Tables) -> str:
+    return f"""
+        CREATE TABLE IF NOT EXISTS {tables.steps} (
+            job_id      TEXT NOT NULL REFERENCES {tables.jobs}(id) ON DELETE CASCADE,
+            name        TEXT NOT NULL,
+            done        INTEGER NOT NULL DEFAULT 0,
+            starts      INTEGER NOT NULL DEFAULT 1,
+            claim       INTEGER NOT NULL,
+            started_at  REAL NOT NULL,
+            finished_at REAL,
+            value       BLOB,
+            PRIMARY KEY (job_id, name)
         )
         """
 

@@ -152,5 +152,17 @@ with three loops does the work of the three processes, 7,100 and 1,010. So the g
 library adds to a job: it counts when jobs are many and small, and fades behind jobs that do real
 work. Celery still has the canvas and RabbitMQ that tinyjobs does not.
 
+[Steps](steps.md) were measured on a ten-core laptop with each store on the same machine, so
+these are the library's own cost with no network in the way. A step that runs writes twice, and
+both writes together took a median of 0.15 to 0.22 ms on SQLite, 0.3 ms on Postgres and 0.35 to
+0.45 ms on Redis, with the 95th percentile under 0.5 ms on all three. A no-op job made of three
+no-op steps is the worst case, since the steps are all it does: one worker with eight slots ran
+1,100 to 1,400 of them a second on each store, against 4,200 to 5,400 of the same job without
+steps. A job that calls no step costs what it did. With a store on another host each step adds
+two round trips. A worker killed in the middle of a step, and one frozen past its lease, were
+tried on the three stores with `def`, `async def` and isolated tasks: the next attempt skipped the
+step that had finished, found the other marked interrupted with what it had saved, and the frozen
+worker's next step was refused.
+
 Two caveats worth stating. The tasks are synthetic, with `sleep` standing in for real I/O. And 25
 jobs per second was chosen as a comfortable rate to hold for ten hours, not as a ceiling.

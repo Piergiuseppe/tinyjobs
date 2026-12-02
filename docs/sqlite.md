@@ -26,7 +26,7 @@ shows, and `memory://` is the same backend on a private in-memory database for
 [tests](testing-your-tasks.md).
 
 **Enqueue inside your own transaction.** The tables are `tinyjobs_jobs`, `tinyjobs_executions`,
-`tinyjobs_schedules` and `tinyjobs_meta`, plus an empty `tinyjobs_install_lock` that a first
+`tinyjobs_schedules`, `tinyjobs_meta`, `tinyjobs_limits` and `tinyjobs_steps`, plus an empty `tinyjobs_install_lock` that a first
 enqueue inside a transaction writes to, so the queue can live in the file your application
 already uses, and a job sent there with your `sqlite3` connection or cursor as `tx` commits or
 rolls back with your own rows:

@@ -31,6 +31,10 @@ NAMES = (
     "schema",
     "adopt",
     "history",
+    "start_step",
+    "save_step",
+    "enqueue_stepped",
+    "sweep_steps",
 )
 
 

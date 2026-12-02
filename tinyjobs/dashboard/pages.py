@@ -10,6 +10,7 @@ from ..duration import format_age, format_seconds
 from ..status import JobStatus
 
 STATUSES = tuple(status.value for status in JobStatus)
+STEP_VALUE_CHARACTERS = 120
 NOTICES = {
     "retried": "the job is queued again, or waits for the job it runs after",
     "retry-refused": "the job was not retried: it is not failed or cancelled, the job it runs after did not succeed, or another job that has not finished holds its dedup key",
@@ -189,7 +190,8 @@ def job(data: dict[str, Any], root: str, notice: str) -> str:
 {result}
 {error}
 <h2>Attempts</h2>
-{executions}"""
+{executions}
+{steps_section(data["steps"], data["steps_not_shown"], now)}"""
     return layout(f"Job {data['id']}", "jobs", body, root)
 
 
@@ -314,6 +316,37 @@ def action_form(action: str, label: str) -> str:
 
 def segment(value: str) -> str:
     return quote(value, safe="")
+
+
+def steps_section(steps: Sequence[dict[str, Any]], not_shown: int, now: float) -> str:
+    if not steps:
+        return ""
+    rows = [
+        [
+            escape(step["name"]),
+            badge(step["status"]),
+            str(step["starts"]),
+            when(step["started_at"], now),
+            "-" if step["finished_at"] is None
+            else format_seconds(step["finished_at"] - step["started_at"]),
+            step_value(step),
+        ]
+        for step in steps
+    ]
+    headers = ("Step", "Status", "Starts", "First started", "Done after", "Value")
+    more = f"<p>and {not_shown} more, by first start</p>" if not_shown else ""
+    return "<h2>Steps</h2>" + table(headers, rows, numbers=(2,)) + more
+
+
+def step_value(step: dict[str, Any]) -> str:
+    if step["value_error"] is not None:
+        return f'<span class="problem">could not be decoded: {escape(step["value_error"])}</span>'
+    if step["value"] is None:
+        return "-"
+    shown = step["value"]
+    if len(shown) > STEP_VALUE_CHARACTERS:
+        shown = shown[:STEP_VALUE_CHARACTERS] + "..."
+    return f"<code>{escape(shown)}</code>"
 
 
 def badge(status: str) -> str:

@@ -205,13 +205,15 @@ td.number {
   background: var(--running);
 }
 
-.status-success {
+.status-success,
+.status-done {
   background: var(--success);
 }
 
 .status-failed,
 .status-timeout,
-.status-lost {
+.status-lost,
+.status-interrupted {
   background: var(--failed);
 }
 

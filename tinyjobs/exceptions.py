@@ -57,6 +57,14 @@ class JobNotFoundError(TinyJobsError):
     pass
 
 
+class JobLostError(TinyJobsError):
+    pass
+
+
+class StepError(TinyJobsError):
+    pass
+
+
 class SynchronousCallInsideEventLoopError(TinyJobsError):
     pass
 

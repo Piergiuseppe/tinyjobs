@@ -26,7 +26,7 @@ from tinyjobs.following import PARENT_ENDED_MESSAGE, PARENT_GONE_MESSAGE
 from tinyjobs.limits import Limit
 from tinyjobs.runtime import run_on
 from tinyjobs.testing import BackendContract
-from tinyjobs.models import ExecutionError
+from tinyjobs.models import ExecutionError, Step
 from tinyjobs.status import ExecutionStatus
 from tinyjobs.testing.contract import ERROR, make_job, pruning
 from tests.support import (
@@ -300,7 +300,7 @@ async def drop(prefix: str, schema: str | None = None) -> None:
     qualify = f'"{schema}".' if schema else ""
     tables = ", ".join(
         f'{qualify}"{prefix}_{table}"'
-        for table in ("executions", "jobs", "schedules", "meta", "limits", "ran")
+        for table in ("steps", "executions", "jobs", "schedules", "meta", "limits", "ran")
     )
     for attempt in range(DROP_ATTEMPTS):
         try:
@@ -377,14 +377,39 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(stored, [(newer,)])
 
+    async def test_a_store_of_the_release_before_gains_the_steps_after_a_lock_timeout(self):
+        from psycopg import errors
+
+        from tinyjobs.backends.postgres.backend import PostgresBackend
+
+        await sql(f'DROP TABLE "{self.prefix}_steps"')
+        await sql(f"UPDATE \"{self.prefix}_meta\" SET value = '3' WHERE key = 'schema_version'")
+        create, timeouts = PostgresBackend._create, [errors.LockNotAvailable("busy")]
+
+        async def creating(backend):
+            if timeouts:
+                raise timeouts.pop()
+            await create(backend)
+
+        with mock.patch.object(PostgresBackend, "_create", creating):
+            upgraded = await self.open()
+
+        job = (await upgraded.enqueue_many([make_job()]))[0]
+        [held] = await upgraded.claim(worker_id="worker-a", queues=["default"], limit=1, lease_seconds=60)
+        self.assertEqual((held.id, await upgraded.start_step(held, "fetch")), (job.id, True))
+        self.assertEqual(
+            await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
+            [("4",)],
+        )
+
     async def test_a_newer_store_that_says_this_release_works_on_it_is_used_as_it_is(self):
-        from tinyjobs.backends.postgres.schema import SCHEMA_VERSION
+        from tinyjobs.backends.postgres.schema import COMPATIBLE_SINCE, SCHEMA_VERSION
 
         meta = f'SELECT key, value FROM "{self.prefix}_meta" WHERE key = ANY(%(keys)s) ORDER BY key'
         keys = {"keys": ["compatible_since", "schema_version"]}
         self.assertEqual(
             await sql(meta, keys),
-            [("compatible_since", str(SCHEMA_VERSION)), ("schema_version", str(SCHEMA_VERSION))],
+            [("compatible_since", str(COMPATIBLE_SINCE)), ("schema_version", str(SCHEMA_VERSION))],
         )
         newer = str(SCHEMA_VERSION + 1)
         await sql(
@@ -394,7 +419,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         beside = await self.open()
         self.assertEqual(
             await sql(meta, keys),
-            [("compatible_since", str(SCHEMA_VERSION)), ("schema_version", newer)],
+            [("compatible_since", str(COMPATIBLE_SINCE)), ("schema_version", newer)],
         )
         job = await beside.enqueue(make_job())
         self.assertEqual([claimed.id for claimed in await self.claim()], [job.id])
@@ -443,7 +468,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         upgraded = await self.open()
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
         self.assertEqual(
             await sql(
@@ -507,7 +532,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         upgraded = await self.open()
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
         self.assertEqual(
             await sql(
@@ -742,7 +767,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(child.status, JobStatus.WAITING)
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
 
     async def test_children_sent_while_their_parents_finish_are_never_left_waiting(self):
@@ -891,7 +916,7 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(setting_up, 10)
         self.assertEqual(
             await sql(f"SELECT value FROM \"{self.prefix}_meta\" WHERE key = 'schema_version'"),
-            [("3",)],
+            [("4",)],
         )
 
     async def test_a_short_read_holding_jobs_of_a_saturated_task_runs_one_statement(self):
@@ -1215,6 +1240,57 @@ class PostgresContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
             await holder.rollback()
         stored = await held.enqueue(make_job())
         self.assertEqual((await held.get(stored.id)).id, stored.id)
+
+    async def test_a_job_sent_with_steps_is_not_claimed_before_its_steps_are_written(self):
+        job = make_job()
+        steps = [Step(job.id, "fetch", True, 1, 1, 1.0, 2.0, b"1")]
+        async with await psycopg.AsyncConnection.connect(POSTGRES_URL) as holder:
+            await holder.execute(
+                f"LOCK TABLE {self.backend._tables.steps} IN SHARE ROW EXCLUSIVE MODE"
+            )
+            sending = asyncio.ensure_future(self.backend.enqueue_stepped(job, steps))
+            await asyncio.sleep(0.3)
+            early = await self.claim()
+            await holder.rollback()
+        await sending
+
+        [claimed] = await self.claim()
+        self.assertEqual(early, [])
+        self.assertEqual(await self.backend.steps(claimed.id), steps)
+
+    async def reaped_while_a_step_write_waits(self, write, name):
+        job = await self.backend.get(self.held.id)
+        async with await psycopg.AsyncConnection.connect(POSTGRES_URL) as holder:
+            await holder.execute(
+                f"SELECT FROM {self.backend._tables.steps} WHERE job_id = %s FOR UPDATE", [job.id]
+            )
+            writing = asyncio.ensure_future(write(job, name))
+            await asyncio.sleep(0.3)
+            self.clock.advance(3600)
+            taken_back = await self.backend.reap_expired()
+            await holder.rollback()
+        return await writing, taken_back, await self.backend.reap_expired()
+
+    async def test_a_step_finish_that_waits_for_its_row_keeps_the_job_from_being_taken_back(self):
+        self.held = await self.claimed_one(max_attempts=3)
+        await self.backend.start_step(self.held, "fetch")
+
+        async def finish(job, name):
+            return await self.backend.save_step(job, name, b"1", done=True)
+
+        written, taken_back, later = await self.reaped_while_a_step_write_waits(finish, "fetch")
+
+        self.assertEqual((written, taken_back, later), (True, 0, 1))
+
+    async def test_a_step_start_that_waits_for_its_row_keeps_the_job_from_being_taken_back(self):
+        self.held = await self.claimed_one(max_attempts=3)
+        await self.backend.start_step(self.held, "fetch")
+
+        written, taken_back, later = await self.reaped_while_a_step_write_waits(
+            self.backend.start_step, "fetch"
+        )
+
+        self.assertEqual((written, taken_back, later), (True, 0, 1))
 
     async def test_creating_the_store_waits_quietly_for_a_setup_still_running(self):
         from tinyjobs.backends.postgres import backend as module

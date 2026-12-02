@@ -30,6 +30,7 @@ from .exceptions import (
     ForcedInterrupt,
     InterruptedCallError,
     IsolatedTaskError,
+    JobLostError,
     JobNotFoundError,
     NewerStoreError,
     ProcessDied,
@@ -37,6 +38,7 @@ from .exceptions import (
     ResultTooLarge,
     Retry,
     SerializationError,
+    StepError,
     SynchronousCallInsideEventLoopError,
     TaskAlreadyRegisteredError,
     TinyJobsError,
@@ -57,12 +59,14 @@ from .models import (
     QueueStats,
     ScheduleState,
     Stats,
+    Step,
 )
 from .retention import KEEP_EVERYTHING, RetentionPolicy
 from .retry import RetryPolicy
 from .scheduler import Scheduler
 from .schedules import MisfirePolicy, Schedule
 from .status import ExecutionStatus, JobStatus
+from .steps import RunningStep, astep, current_step, step
 from .task import Task
 from .worker import Worker
 
@@ -83,6 +87,7 @@ __all__ = [
     "InterruptedCallError",
     "IsolatedTaskError",
     "Job",
+    "JobLostError",
     "JobNotFoundError",
     "JobPayload",
     "JobStatus",
@@ -98,11 +103,14 @@ __all__ = [
     "RetentionPolicy",
     "Retry",
     "RetryPolicy",
+    "RunningStep",
     "Schedule",
     "Scheduler",
     "ScheduleState",
     "SerializationError",
     "Stats",
+    "Step",
+    "StepError",
     "SynchronousCallInsideEventLoopError",
     "Task",
     "TaskAlreadyRegisteredError",
@@ -116,5 +124,8 @@ __all__ = [
     "WaitTimeout",
     "Worker",
     "__version__",
+    "astep",
     "current_job",
+    "current_step",
+    "step",
 ]
