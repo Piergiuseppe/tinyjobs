@@ -5,7 +5,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
-## 0.21.0 - unreleased
+## 0.21.0 - 2026-12-02
 
 ### Added
 - [Steps](https://tinyjobs.readthedocs.io/en/latest/steps/): `step(name, function, *args)`, and
