@@ -147,7 +147,7 @@ class ProcessExecutor(Executor):
 
     async def execute(self, task: "Task", payload: JobPayload, *, job: Job | None = None) -> Any:
         loop = asyncio.get_running_loop()
-        serialization = task.app.serialization
+        serialization = task.app._serialization
         if job is None:
             encoded, codec = serialization.encode_payload(payload, task.options.codec)
         else:
@@ -742,7 +742,7 @@ def _run(conn: Any, request: tuple, state: _State) -> None:
                 else _located(name, *locator)
             )
             state.tasks[(module, name)] = task
-        serialization = task.app.serialization
+        serialization = task.app._serialization
         raw = serialization.codecs.decode(encoded, codec)
     except Exception as error:
         _reply(conn, _failure(error))

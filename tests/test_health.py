@@ -134,7 +134,7 @@ class CheckTests(HealthTestCase):
         def tick():
             return None
 
-        self.app.run_sync(lambda: self.app.scheduling.register(), name="register")
+        self.app.run_sync(lambda: self.app._scheduling.register(), name="register")
         self.assertEqual(self.failures(), [])
         self.clock.advance(180)
         self.assertIn("schedule health.tick is", self.failures()[0])

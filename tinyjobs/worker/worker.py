@@ -120,7 +120,7 @@ class Worker:
         if jobs_per_process is not None and jobs_per_process < 1:
             raise ConfigurationError(JOBS_PER_PROCESS_MESSAGE.format(jobs=jobs_per_process))
         if process_setup is None:
-            process_setup = app.process_setup
+            process_setup = app._process_setup
         elif process_setup is not None:
             assert_process_setup(process_setup)
         if loops > 1 and async_concurrency is not None and async_concurrency < loops:
@@ -302,7 +302,7 @@ class Worker:
             with suppress(Exception, ForcedInterrupt), finishing(self._settle_by):
                 loop.run_until_complete(home.aclose())
         finally:
-            home.unhost(loop)
+            home._unhost(loop)
 
     def _settle(self, loop: asyncio.AbstractEventLoop) -> None:
         try:
@@ -385,13 +385,13 @@ class Worker:
                 self._home.backend, self._app.registry, self._poll_minimum, self._poll_maximum
             )
             self._limits = limits_for(self._home.backend, self._app.registry).get("limits", {})
-            self._app.attach(self)
+            self._app._attach(self)
         except BaseException:
             self._prepare_run()
             self._finished.set()
             raise
         if self._parent is None:
-            self._app.close_by(None)
+            self._app._close_by(None)
         self._serving = True
         try:
             if self._parent is None:
@@ -410,11 +410,11 @@ class Worker:
                 if self._reserved is not None:
                     self._reserved(self, -1)
                 self._settle_by = self._closing_end()
-                closing = self._app.detach(self, self._settle_by)
+                closing = self._app._detach(self, self._settle_by)
                 self._prepare_run()
                 self._finished.set()
                 if closing and not (
-                    self._parent is not None and self._app.close_after(self._parent)
+                    self._parent is not None and self._app._close_after(self._parent)
                 ):
                     await self._app.aclose()
         if lanes is not None and lanes.error is not None:
@@ -459,15 +459,15 @@ class Worker:
         if (
             loop is not asyncio.get_running_loop()
             or self._home is not self._app
-            or not self._app.loop_bound
+            or not self._app._loop_bound
         ):
             await self._app.ready()
             return
-        home = self._app.lane()
-        home.host(loop)
+        home = self._app._lane()
+        home._host(loop)
         self._home = home
         if self._parent is None:
-            await self._app.reopen()
+            await self._app._reopen()
         await home.ready()
 
     async def _released_held(self) -> None:
@@ -807,8 +807,8 @@ class Worker:
             await self._decide_again(job)
             return
         try:
-            attempt = await self._home.execution.execute(
-                self._app.bind(job),
+            attempt = await self._home._execution.execute(
+                self._app._bind(job),
                 task,
                 self._executors,
                 held_until=run.held_until,

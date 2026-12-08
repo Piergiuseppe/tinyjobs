@@ -4197,14 +4197,14 @@ class PostgresClockTests(unittest.IsolatedAsyncioTestCase):
         backend = await self.open()
         with skewed(-900.0):
             await app.ready()
-            await app.scheduling.register()
+            await app._scheduling.register()
             [state] = await app.aschedules()
             slot = await server_time() - 1
             await sql(
                 f'UPDATE "{self.prefix}_schedules" SET next_run_at = %(slot)s WHERE name = %(name)s',
                 {"slot": slot, "name": state.name},
             )
-            await app.scheduling.fire_due(60.0)
+            await app._scheduling.fire_due(60.0)
         [job] = (await app.ajobs()).items
         self.assertAlmostEqual(job.run_at, slot, delta=0.01)
         claimed = await backend.claim(
@@ -4672,7 +4672,7 @@ class PostgresAppTests(unittest.IsolatedAsyncioTestCase):
         def tick():
             ran.append(1)
 
-        await self.app.scheduling.register()
+        await self.app._scheduling.register()
         state = (await self.app.aschedules())[0]
         await sql(
             f'UPDATE "{self.prefix}_schedules" SET next_run_at = %(at)s WHERE name = %(name)s',
@@ -5934,7 +5934,7 @@ class PostgresAppTests(unittest.IsolatedAsyncioTestCase):
         started = time.monotonic()
         with self.assertRaises((psycopg.OperationalError, TimeoutError)):
             await asyncio.wait_for(
-                app.lifecycle.complete(job, None, held_until=lambda: started + 2.0), 30
+                app._lifecycle.complete(job, None, held_until=lambda: started + 2.0), 30
             )
         cut = deadlines.GRACE_SECONDS + postgres_backend.CUT_SECONDS
         self.assertLess(time.monotonic() - started, 2.0 + cut + lifecycle.VERIFY_SECONDS + cut)
@@ -6807,7 +6807,7 @@ class PostgresCutTests(unittest.IsolatedAsyncioTestCase):
             landed = await asyncio.wait_for(
                 on_backend_loop(
                     app,
-                    app.lifecycle.complete(
+                    app._lifecycle.complete(
                         self.job, None, held_until=lambda: time.monotonic() + 0.2
                     ),
                 ),
@@ -7176,7 +7176,7 @@ class PostgresCutTests(unittest.IsolatedAsyncioTestCase):
             last = deadlines.final.set(deadlines.Deadline(time.monotonic() + 5))
             try:
                 with deadlines.under(deadlines.Deadline(time.monotonic() - 0.1)):
-                    return await app.lifecycle._verified(self.job, ExecutionStatus.SUCCESS)
+                    return await app._lifecycle._verified(self.job, ExecutionStatus.SUCCESS)
             finally:
                 deadlines.final.reset(last)
 

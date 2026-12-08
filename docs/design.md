@@ -3098,6 +3098,30 @@ async def call_partner_api(order_id: int) -> None:
     ...
 ```
 
+### What the app shows
+
+A `TinyJobs` app is the one object every user holds, and for a long time it showed 78 names with
+no underscore, 22 of them the doors its own worker, scheduler and integrations used: the
+services, `attach` and `detach`, `lane`, `settle`. The compatibility page said they were not
+public, and nothing in the code did; a name that completes in an editor gets used, and then it is
+a promise nobody made. From 0.23 those 22 start with an underscore, the rest are listed on the
+compatibility page, and a test compares the app's names with that list, so a new method without
+an underscore is a decision somebody takes and not an accident.
+
+The underscore is crossed inside the package: the worker calls `app._attach(self)`. That is the
+package using its own internals, and the alternative, a second object holding them, would have
+moved every one of those calls for the same effect. The six services, which the app used to keep
+in six fields set and cleared together, are one frozen `_Services` value that is there or not.
+
+The old names answer for one more release through `__getattr__`, which runs only for a name
+read on an app that it does not have, warns, and hands over the private one. A name that is not
+one of the 22 goes back to the ordinary lookup, so an error raised inside a property is still
+that error. Assigning to an old name or patching it is not carried over: they were never public,
+and the changelog says so rather than a second and third hook pretending otherwise. It is hidden from type checkers, since
+a class with `__getattr__` has every attribute as far as they can tell, and the app's own typos
+would stop being errors. The modules are not renamed: there are forty of them, the page already
+says which are public, and nobody holds a module in their hand the way they hold the app.
+
 ### Enqueuing
 
 ```python
@@ -3818,6 +3842,10 @@ arguments and its result.
 `--read-only` and `read_only=True`: the pages without the buttons, and a 403 for every action. The
 overview, a job's badge and `jobs show` say what `queued`, `held` and `waiting` mean, since
 `waiting` reads as "in the queue" and is a job that runs after another.
+
+**v0.23, the app's own names**
+The 22 names on `TinyJobs` that only the package used start with an underscore, the public ones
+are listed and pinned by a test, and the old names warn for one release. No store changes.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After

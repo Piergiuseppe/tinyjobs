@@ -348,7 +348,7 @@ class FailureTests(IsolatedTestCase):
         error = ValueError("bad")
         error.type_name = "Other"
         error.remote_traceback = "elsewhere"
-        described = self.app.lifecycle._describe(error)
+        described = self.app._lifecycle._describe(error)
         self.assertEqual(described.type, "ValueError")
         self.assertIn("ValueError: bad", described.traceback)
 

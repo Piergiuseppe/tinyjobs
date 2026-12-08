@@ -5,6 +5,21 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.23.0 - unreleased
+
+### Changed
+- A `TinyJobs` app shows only its public names, which the
+  [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/#the-app) now
+  lists. The 22 names its own worker and integrations used, never documented, start with an
+  underscore: `attach`, `detach`, `bind`, `host`, `unhost`, `lane`, `settle`, `send_settled`,
+  `ensure_connected`, `reopen`, `forget_inherited_connection`, `close_by`, `close_after`,
+  `loop_bound`, `process_setup`, `serialization`, `dispatch`, `lifecycle`, `execution`,
+  `stepping`, `scheduling` and `health`. Reading an old name on an app still works in this
+  release and warns with a `DeprecationWarning` that names where it went; in 0.24 it is an
+  `AttributeError`. Assigning to an old name, patching it, reading it on the class or overriding
+  it in a subclass no longer reaches the package, which calls the new name. Code that used none
+  of them changes nothing.
+
 ## 0.22.0 - 2026-12-08
 
 ### Added

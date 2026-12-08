@@ -116,7 +116,7 @@ class Dashboard:
     async def _overview(self) -> dict[str, Any]:
         app = self._app
         stats = await app.astats()
-        findings = await app.health.check(stats=stats)
+        findings = await app._health.check(stats=stats)
         return {
             "now": app.clock.now(),
             "queues": [
@@ -326,7 +326,7 @@ def describe_step(app: TinyJobs, job: Job, step: Step) -> dict[str, Any]:
     }
     if step.value is not None:
         try:
-            described["value"] = repr(app.serialization.decode_result(step.value, job.codec))
+            described["value"] = repr(app._serialization.decode_result(step.value, job.codec))
         except Exception as error:
             described["value_error"] = error_message(error)
     return described

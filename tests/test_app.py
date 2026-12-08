@@ -531,7 +531,7 @@ class FailedConnectionTests(BackendTestCase):
 
         async def connect_at_once():
             return await asyncio.gather(
-                *(fresh.ensure_connected() for _ in range(5)), return_exceptions=True
+                *(fresh._ensure_connected() for _ in range(5)), return_exceptions=True
             )
 
         with mock.patch.object(SQLiteBackend, "setup", refuse):
@@ -902,7 +902,7 @@ class RefreshTests(BackendTestCase):
             )
         )[0]
         self.drive(
-            self.app.lifecycle.succeed(
+            self.app._lifecycle.succeed(
                 claimed, self.handler, {"doubled": 42}
             )
         )
@@ -991,7 +991,7 @@ class ClosedAppTests(BackendTestCase):
             signal.signal(signal.SIGALRM, signal.SIG_DFL)
             signal.alarm(10)
             try:
-                asyncio.run(app.ensure_connected())
+                asyncio.run(app._ensure_connected())
                 connected = app._backend is not None
             except BaseException:
                 connected = False
@@ -1183,7 +1183,7 @@ class ClosedAppTests(BackendTestCase):
     def test_a_reopened_app_without_a_backend_is_not_connected_rather_than_closed(self):
         self.app.close()
         self.app.start()
-        self.app.forget_inherited_connection()
+        self.app._forget_inherited_connection()
         with self.assertRaises(BackendNotReadyError) as caught:
             self.app.backend
         self.assertNotIsInstance(caught.exception, AppClosedError)
@@ -1530,7 +1530,7 @@ class ClosedAppTests(BackendTestCase):
     def test_a_forked_child_forgets_the_closes_its_parent_deferred(self):
         self.app.counts()
         worker = self.app.worker(handle_signals=False)
-        self.app.attach(worker)
+        self.app._attach(worker)
         self.assertTrue(self.app._defer_close(worker))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
@@ -1539,11 +1539,11 @@ class ClosedAppTests(BackendTestCase):
             signal.alarm(10)
             try:
                 self.app.counts()
-                os._exit(0 if not self.app.detach(worker) else 1)
+                os._exit(0 if not self.app._detach(worker) else 1)
             finally:
                 os._exit(2)
         _, status = os.waitpid(child, 0)
-        self.assertTrue(self.app.detach(worker))
+        self.assertTrue(self.app._detach(worker))
         self.assertEqual(os.waitstatus_to_exitcode(status), 0)
 
     def test_an_async_job_that_closes_its_own_app_keeps_its_outcome(self):

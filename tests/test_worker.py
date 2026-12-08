@@ -3545,7 +3545,7 @@ class BackendOutageTests(WorkerTestCase):
 
         await handler.aenqueue()
         await self.app.ready()
-        execution = self.app.execution
+        execution = self.app._execution
         real = execution.execute
         windows = []
 

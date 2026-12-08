@@ -40,7 +40,7 @@ UNKNOWN_TASKS_MESSAGE = (
 def result_of(app: TinyJobs, alias: str, task: Task, job: Job, executions: list) -> TaskResult:
     value = None
     if job.result_payload is not None:
-        value = app.serialization.decode_result(job.result_payload, job.codec)
+        value = app._serialization.decode_result(job.result_payload, job.codec)
     return build_result(task, job, app.decode(job), executions, alias=alias, value=value)
 
 

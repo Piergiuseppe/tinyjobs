@@ -995,7 +995,7 @@ class SettingsOptionRefusalTests(DjangoTestCase):
 
         app = backend.app.start()
         with mock.patch.object(
-            app.dispatch, "_with_task_defaults", lambda name, options: options
+            app._dispatch, "_with_task_defaults", lambda name, options: options
         ):
             app.send("tests.djangoapp.tasks.plain")
         with self.assertRaisesRegex(ConfigurationError, "not an exception class"):

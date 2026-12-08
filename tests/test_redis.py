@@ -1475,7 +1475,7 @@ class RedisClockTests(unittest.IsolatedAsyncioTestCase):
         backend = await self.open()
         with skewed(-900.0):
             await app.ready()
-            await app.scheduling.register()
+            await app._scheduling.register()
             [state] = await app.aschedules()
             slot = await self.server_time(backend) - 1
             await on_backend_loop(
@@ -1484,7 +1484,7 @@ class RedisClockTests(unittest.IsolatedAsyncioTestCase):
                     app.backend._keys("schedule", state.name), "next_run_at", repr(slot)
                 ),
             )
-            await app.scheduling.fire_due(60.0)
+            await app._scheduling.fire_due(60.0)
         [job] = (await app.ajobs()).items
         self.assertAlmostEqual(job.run_at, slot, delta=0.01)
         claimed = await backend.claim(
@@ -1845,7 +1845,7 @@ class RedisAppTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertIs((await job.arefresh()).status, JobStatus.RUNNING)
         self.app._eager = True
-        settled = await self.app.settle(job, inserted=True)
+        settled = await self.app._settle_job(job, inserted=True)
         self.assertEqual((settled.status, settled.result()), (JobStatus.SUCCESS, "quick"))
 
     async def test_threads_kept_at_a_stop_record_their_outcomes_where_connections_open_slowly(self):
@@ -1902,7 +1902,7 @@ class RedisAppTests(unittest.IsolatedAsyncioTestCase):
         def tick():
             ran.append(1)
 
-        await self.app.scheduling.register()
+        await self.app._scheduling.register()
         state = (await self.app.aschedules())[0]
         await on_backend_loop(
             self.app,
