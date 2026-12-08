@@ -5,9 +5,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
-## 0.22.0 - unreleased
+## 0.21.1 - unreleased
 
-### Changed
+### Fixed
 - `step` and `astep` are typed after the function they are given, so a type checker refuses
   arguments the function does not take and knows the type of what the step returns. Nothing
   changes when the code runs. Pyright reports `astep(name, asyncio.to_thread, function, ...)`,
