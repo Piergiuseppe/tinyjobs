@@ -735,6 +735,7 @@ FORK_SCRIPT = """
 import asyncio
 import os
 import sys
+import warnings
 
 from tinyjobs.executors.process import ProcessExecutor
 from tinyjobs.models import JobPayload
@@ -748,6 +749,7 @@ async def run(executor: ProcessExecutor) -> int:
 if __name__ == "__main__":
     executor = ProcessExecutor(1)
     first = asyncio.run(run(executor))
+    warnings.filterwarnings("ignore", "This process .* is multi-threaded", DeprecationWarning)
     forked = os.fork()
     if forked == 0:
         sys.exit(0)
