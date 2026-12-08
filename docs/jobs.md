@@ -16,6 +16,14 @@ job.last_error         # 'ConnectionError: refused', when it failed
 app.get(job.id)        # or a fresh object, if you prefer not to mutate
 ```
 
+| | |
+| --- | --- |
+| `queued` | for a worker to take, now or at its run time |
+| `held` | kept back while its task is at its [limit](limits.md) |
+| `waiting` | runs [after another job](#one-job-after-another) that has not finished |
+| `running` | a worker has it |
+| `success`, `failed`, `cancelled` | finished |
+
 Attribute access never does I/O on its own. `refresh()` is the one place a round trip happens, which
 keeps `for job in jobs: print(job.status)` from quietly becoming a thousand queries.
 

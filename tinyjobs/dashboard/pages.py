@@ -7,7 +7,7 @@ from urllib.parse import quote, urlencode
 
 from .. import __version__
 from ..duration import format_age, format_seconds
-from ..status import JobStatus
+from ..status import STATUS_NOTES, JobStatus
 
 STATUSES = tuple(status.value for status in JobStatus)
 STEP_VALUE_CHARACTERS = 120
@@ -59,6 +59,7 @@ def overview(data: dict[str, Any], root: str, notice: str) -> str:
 <ul class="findings">{findings}</ul>
 <h2>Queues</h2>
 {queues}
+{legend() if rows else ""}
 <p>running past their lease: <strong>{data["expired_leases"]}</strong></p>
 <h2>Queued by task</h2>
 {queued_tasks}"""
@@ -205,14 +206,11 @@ def schedules(data: dict[str, Any], root: str, notice: str) -> str:
         else:
             state = "not registered yet"
             next_run = "-"
-        allowed = [] if "/" in schedule["name"] else ["resume" if schedule["paused"] else "pause"]
-        if allowed and schedule["declared"]:
-            allowed.append("run")
         actions = "".join(
             action_form(
                 f"{root}/schedules/{segment(schedule['name'])}/{action}", action.capitalize()
             )
-            for action in allowed
+            for action in schedule_actions(schedule)
         )
         name = escape(schedule["name"]) + ("" if schedule["declared"] else " (not in this app)")
         last_job = (
@@ -220,25 +218,37 @@ def schedules(data: dict[str, Any], root: str, notice: str) -> str:
             if schedule["last_job_id"]
             else "-"
         )
-        rows.append(
-            [
-                name,
-                f"<code>{escape(schedule['cron'])}</code>",
-                escape(schedule["timezone"]),
-                next_run,
-                age(schedule["last_run_at"], now),
-                last_job,
-                state,
-                actions,
-            ]
-        )
+        row = [
+            name,
+            f"<code>{escape(schedule['cron'])}</code>",
+            escape(schedule["timezone"]),
+            next_run,
+            age(schedule["last_run_at"], now),
+            last_job,
+            state,
+        ]
+        rows.append(row if data["read_only"] else [*row, actions])
+    headers = ("Name", "Cron", "Timezone", "Next run", "Last run", "Last job", "State")
+    quiet: tuple[int, ...] = ()
+    if not data["read_only"]:
+        quiet = (len(headers),)
+        headers = (*headers, "Actions")
     listing = (
-        table(("Name", "Cron", "Timezone", "Next run", "Last run", "Last job", "State", "Actions"), rows, quiet=(7,))
+        table(headers, rows, quiet=quiet)
         if rows
         else '<p class="empty">no cron tasks in this app; declare one with @app.task(cron="*/5 * * * *")</p>'
     )
     body = f"<h1>Schedules</h1>\n{notice}\n{listing}"
     return layout("Schedules", "schedules", body, root)
+
+
+def schedule_actions(schedule: dict[str, Any]) -> list[str]:
+    if "/" in schedule["name"]:
+        return []
+    actions = ["resume" if schedule["paused"] else "pause"]
+    if schedule["declared"]:
+        actions.append("run")
+    return actions
 
 
 def notice_line(key: str | None, job_id: str | None, root: str) -> str:
@@ -350,7 +360,14 @@ def step_value(step: dict[str, Any]) -> str:
 
 
 def badge(status: str) -> str:
-    return f'<span class="status status-{escape(status)}">{escape(status)}</span>'
+    note = STATUS_NOTES.get(status)
+    title = f' title="{escape(note, quote=True)}"' if note else ""
+    return f'<span class="status status-{escape(status)}"{title}>{escape(status)}</span>'
+
+
+def legend() -> str:
+    notes = "; ".join(f"<strong>{status}</strong> {escape(note)}" for status, note in STATUS_NOTES.items())
+    return f'<p class="legend">{notes}</p>'
 
 
 def when(moment: float | None, now: float) -> str:

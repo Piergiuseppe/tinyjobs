@@ -248,6 +248,11 @@ td.number {
   padding: 12px 0;
 }
 
+.legend {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 form.filters {
   display: flex;
   flex-wrap: wrap;

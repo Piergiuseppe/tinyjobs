@@ -28,7 +28,8 @@ v0.21.1. Working and measured, but young. What's in:
 - `max_result_bytes` and a per-task `result_ttl`
 - the job fields on every log record and `--log-format json`
 - a Prometheus exporter on `tinyjobs worker --metrics-port`
-- `tinyjobs dashboard`, and `wsgi(app)` / `asgi(app)` to mount its pages in an existing app
+- `tinyjobs dashboard`, and `wsgi(app)` / `asgi(app)` to mount its pages in an existing app,
+  read-only on request
 - `tinyjobs verify`, and the store audit in `tinyjobs check`, with `--store-warnings` for a
   development store
 - `synchronous_commit` kept at least `on` on every Postgres connection

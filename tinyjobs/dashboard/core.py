@@ -28,6 +28,7 @@ HTML = "text/html; charset=utf-8"
 JSON = "application/json"
 STATIC = {"style.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
 STATIC_CACHE = "max-age=86400"
+READING = "GET, HEAD"
 JOB_ACTIONS = ("retry", "cancel")
 STEPS_SHOWN = 200
 SCHEDULE_ACTIONS = {
@@ -43,14 +44,20 @@ CANCELLABLE = frozenset(
 
 class Dashboard:
     def __init__(
-        self, app: TinyJobs, *, page_size: int = PAGE_SIZE, budget: float = STATS_BUDGET
+        self,
+        app: TinyJobs,
+        *,
+        page_size: int = PAGE_SIZE,
+        budget: float = STATS_BUDGET,
+        read_only: bool = False,
     ) -> None:
         self._app = app
         self._page_size = page_size
         self._budget = budget
+        self._read_only = read_only
 
     def respond(self, request: Request) -> Response:
-        refusal = refused(request)
+        refusal = self._refusal(request)
         if refusal is not None:
             return refusal
         try:
@@ -59,13 +66,18 @@ class Dashboard:
             return unavailable(request, error)
 
     async def handle(self, request: Request) -> Response:
-        refusal = refused(request)
+        refusal = self._refusal(request)
         if refusal is not None:
             return refusal
         try:
             return await self._route(request)
         except Exception as error:
             return unavailable(request, error)
+
+    def _refusal(self, request: Request) -> Response | None:
+        if self._read_only and changes_something(segments(request.path)):
+            return read_only()
+        return refused(request)
 
     async def _route(self, request: Request) -> Response:
         parts = segments(request.path)
@@ -153,7 +165,11 @@ class Dashboard:
         steps = await app.asteps(job_id)
         data["steps"] = [describe_step(app, job, step) for step in steps[:STEPS_SHOWN]]
         data["steps_not_shown"] = max(0, len(steps) - STEPS_SHOWN)
-        data["actions"] = {"retry": job.status in RETRYABLE, "cancel": job.status in CANCELLABLE}
+        offered = not self._read_only
+        data["actions"] = {
+            "retry": offered and job.status in RETRYABLE,
+            "cancel": offered and job.status in CANCELLABLE,
+        }
         return data
 
     async def _job_action(self, request: Request, job_id: str, action: str) -> Response:
@@ -188,7 +204,7 @@ class Dashboard:
                 )
             else:
                 items.append(describe_schedule(state, declared=name in declared))
-        return {"now": app.clock.now(), "items": items}
+        return {"now": app.clock.now(), "read_only": self._read_only, "items": items}
 
     async def _schedule_action(self, request: Request, name: str, action: str) -> Response:
         app = self._app
@@ -217,16 +233,20 @@ def refused(request: Request) -> Response | None:
 def allowed_method(parts: list[str]) -> str | None:
     match parts:
         case [] | ["jobs"] | ["jobs", _] | ["schedules"] | ["api", "overview"] | ["api", "jobs"]:
-            return "GET, HEAD"
+            return READING
         case ["api", "jobs", _] | ["api", "schedules"]:
-            return "GET, HEAD"
+            return READING
         case ["static", name] if name in STATIC:
-            return "GET, HEAD"
+            return READING
         case ["jobs", _, action] if action in JOB_ACTIONS:
             return "POST"
         case ["schedules", _, action] if action in SCHEDULE_ACTIONS:
             return "POST"
     return None
+
+
+def changes_something(parts: list[str]) -> bool:
+    return allowed_method(parts) not in (None, READING)
 
 
 def call_name(request: Request) -> str:
@@ -355,6 +375,10 @@ def unavailable(request: Request, error: Exception) -> Response:
 
 def redirect(location: str) -> Response:
     return Response(303, b"", headers=(("Location", location),))
+
+
+def read_only() -> Response:
+    return Response(403, b"this dashboard is read-only\n")
 
 
 def not_allowed(allowed: str) -> Response:

@@ -5,6 +5,22 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.22.0 - unreleased
+
+### Added
+- A read-only [dashboard](https://tinyjobs.readthedocs.io/en/latest/dashboard/):
+  `tinyjobs dashboard --read-only`, and `read_only=True` for `Dashboard`, `asgi(app)` and
+  `wsgi(app)`. The pages come without the buttons, and retry, cancel, pause, resume and run are
+  answered with a 403.
+- The [steps](https://tinyjobs.readthedocs.io/en/latest/steps/) page shows how to keep
+  `current_step` out of a function that should not know about the queue.
+
+### Changed
+- The dashboard's overview says under the queues what `queued`, `held` and `waiting` mean, and a
+  badge of one of the three says it when pointed at. `tinyjobs jobs show` prints the same after
+  the status, as in `waiting (runs after another job that has not finished)`.
+- `/api/schedules` gains `read_only`.
+
 ## 0.21.1 - 2026-12-08
 
 ### Fixed

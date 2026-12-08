@@ -252,7 +252,7 @@ class LookingTests(AppCase):
                 self.assertEqual(main(["jobs", "show", job.id], app=self.app), 0)
             shown[job.id] = output.getvalue()
         self.assertIn(f"after      {parent.id}\n", shown[child.id])
-        self.assertIn("status     waiting\n", shown[child.id])
+        self.assertIn("status     waiting (runs after another job that has not finished)\n", shown[child.id])
         self.assertNotIn("after ", shown[parent.id])
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

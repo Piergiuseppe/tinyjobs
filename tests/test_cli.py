@@ -107,6 +107,27 @@ class CommandLineTests(FixtureApp, unittest.TestCase):
         self.assertIn("fixture.echo", output)
         self.assertIn("'hi'", output)
 
+    def test_jobs_show_says_what_queued_means(self):
+        _, job_id = self.invoke(
+            "send", "--app", "fixture_app:app", "fixture.echo", "--args", '["hi"]'
+        )
+
+        _, output = self.invoke("jobs", "--app", "fixture_app:app", "show", job_id.strip())
+
+        self.assertIn(
+            "status     queued (for a worker to take, now or at its run time)\n", output
+        )
+
+    def test_jobs_show_gives_a_finished_job_its_bare_status(self):
+        _, job_id = self.invoke(
+            "send", "--app", "fixture_app:app", "fixture.echo", "--args", '["hi"]'
+        )
+        load_app("fixture_app:app").drain()
+
+        _, output = self.invoke("jobs", "--app", "fixture_app:app", "show", job_id.strip())
+
+        self.assertIn("status     success\n", output)
+
     def test_jobs_show_lists_the_steps_of_a_job(self):
         _, job_id = self.invoke("send", "--app", "fixture_app:app", "fixture.stepped")
         load_app("fixture_app:app").drain()
