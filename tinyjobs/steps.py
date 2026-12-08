@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, ParamSpec, TypeVar, overload
 
 from .backends.loader import in_memory
 from .current import current_job
@@ -18,6 +18,9 @@ from .status import JobStatus
 if TYPE_CHECKING:
     from .app import TinyJobs
     from .services.stepping import StepService
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 NAME_CHARACTERS = 200
 NESTING = "/"
@@ -228,7 +231,7 @@ class attempting:
         current_job.reset(self._running_as)
 
 
-def step(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+def step(name: str, function: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> R:
     ledger, name = _entering(name, function)
     if inspect.iscoroutinefunction(function):
         raise StepError(ASYNC_FUNCTION_MESSAGE.format(name=name))
@@ -239,6 +242,18 @@ def step(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) 
     with _inside(entry.running):
         result = function(*args, **kwargs)
     return run(partial(ledger.finished, entry.running, result))
+
+
+@overload
+async def astep(
+    name: str, function: Callable[P, Awaitable[R]], /, *args: P.args, **kwargs: P.kwargs
+) -> R: ...
+
+
+@overload
+async def astep(
+    name: str, function: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
+) -> R: ...
 
 
 async def astep(name: str, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
