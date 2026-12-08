@@ -3,13 +3,18 @@ from __future__ import annotations
 import argparse
 
 from ...models import Job, Step
-from ...status import JobStatus
+from ...status import STATUS_NOTES, JobStatus
 from ...steps import step_status
 from ..formatting import format_duration, format_timestamp, render_table, shorten
 from .base import Command
 
 STEP_HEADERS = ("STEP", "STATUS", "STARTS", "FIRST STARTED", "DONE")
 LIST_HEADERS = ("ID", "TASK", "STATUS", "QUEUE", "ATT", "CREATED")
+
+
+def described_status(job: Job) -> str:
+    note = STATUS_NOTES.get(job.status.value)
+    return f"{job.status} ({note})" if note else str(job.status)
 
 
 class JobsCommand(Command):
@@ -80,7 +85,7 @@ class JobsCommand(Command):
         payload = app.decode(job)
         print(f"id         {job.id}")
         print(f"task       {job.task}")
-        print(f"status     {job.status}")
+        print(f"status     {described_status(job)}")
         print(f"queue      {job.queue}  priority {job.priority}")
         print(f"attempts   {job.attempts}/{job.max_attempts}")
         print(f"args       {payload.args!r}")

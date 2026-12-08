@@ -82,6 +82,21 @@ after the provider took the request is as uncertain as a crash. What to do about
 function's choice: ask the provider, send again with the same key, or raise `Abandon` because a
 second try would be worse.
 
+`current_step` is read from the context, not handed over, so a function that reads it has to run
+as a step's function. A function that should not know about the queue takes the key as an
+argument, and the task reads it inside the step's lambda:
+
+```python
+def send_welcome(email: str, idempotency_key: str) -> None:
+    provider.send(to=email, template="welcome", idempotency_key=idempotency_key)
+
+
+step("email", lambda: send_welcome(profile["email"], current_step.get().key))
+```
+
+The lambda is the step's function, so `current_step.get()` inside it is the step, and
+`send_welcome` stays a plain function a test calls with any key.
+
 ## Progress inside a step
 
 A step that works through many items can save how far it got, and find it again:

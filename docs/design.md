@@ -2832,7 +2832,12 @@ and a load balancer's probe work; a wrong method is a 405 with `Allow`, decided 
 is asked, and an unknown path a 404. There is no authentication and no CSRF guard, by design: the
 dashboard retries and cancels jobs, so it belongs behind the reverse proxy that already guards the
 rest of the deployment, where Flower and rq-dashboard sit too; a login of its own would be a second
-one to configure and keep secure. A page that cannot reach the store answers 503 with the error,
+one to configure and keep secure. `read_only=True`, `--read-only` on the command, is for the
+dashboard people only look at: the pages are built without the forms, and a path that changes
+something answers 403 whatever the method, decided where the method is, before the store is
+asked. It took the place of a filter every such deployment wrote for itself in front of the
+pages; it is a switch for the whole dashboard and not a role per visitor, which would need the
+login the dashboard does not have. A page that cannot reach the store answers 503 with the error,
 so a load balancer sees the store's trouble rather than a hung page: every page's reads run under
 the exporter's budget, shared through `within()` in `tinyjobs.deadlines`, and on the overview the
 stats query and the health check share one deadline, the check reusing the stats it is handed
@@ -3808,6 +3813,11 @@ is told what was cut off, with progress saved inside a step, on every store and 
 task. The store grows a table and four verbs, and the release before keeps working beside it.
 0.21.1 types both after the function they are given, so a type checker sees through them to its
 arguments and its result.
+
+**v0.22, a dashboard to look at**
+`--read-only` and `read_only=True`: the pages without the buttons, and a 403 for every action. The
+overview, a job's badge and `jobs show` say what `queued`, `held` and `waiting` mean, since
+`waiting` reads as "in the queue" and is a job that runs after another.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After

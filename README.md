@@ -137,7 +137,7 @@ finish before it exits. Leave out `worker=True` to run the workers elsewhere.
 | Attempt history | every attempt is a row, with its traceback and timings |
 | Retention | old jobs are pruned, so the database plateaus instead of growing |
 | Watching | hooks, job fields on every log line, `--log-format json`, Prometheus metrics, `tinyjobs check` for probes |
-| Dashboard | `tinyjobs dashboard`, dependency-free, mountable in WSGI and ASGI apps |
+| Dashboard | `tinyjobs dashboard`, dependency-free, mountable in WSGI and ASGI apps, read-only on request |
 | Guarantees | at-least-once with its window named, the store audited by `check`, proven by `verify` |
 | Testing | `memory://`, `eager=True`, `app.drain()` and a frozen clock |
 | Free-threaded Python | the GIL stays off on 3.14t, and `--loops N` runs several event loops in one process |

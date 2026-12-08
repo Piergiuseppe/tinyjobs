@@ -27,6 +27,7 @@ import tinyjobs
 from tinyjobs import TinyJobs
 from tinyjobs.cli.main import build_parser, main
 from tinyjobs.dashboard import Dashboard, asgi, wsgi
+from tinyjobs.dashboard.core import JOB_ACTIONS, SCHEDULE_ACTIONS
 from tinyjobs.dashboard.server import DashboardServer
 from tinyjobs.web import Request, Response
 
@@ -488,6 +489,153 @@ class ScheduleTests(DashboardCase):
         self.assertNotIn('action="/schedules/clock.tick/run"', page)
 
 
+class ReadOnlyTests(DashboardCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.dashboard = Dashboard(self.app, page_size=10, read_only=True)
+
+    def test_a_retry_is_refused_and_the_job_stays_failed(self):
+        job = self.boom.enqueue()
+        self.app.drain()
+
+        response = self.post(f"/jobs/{job.id}/retry")
+
+        self.assertEqual((response.status, response.body), (403, b"this dashboard is read-only\n"))
+        self.assertEqual(self.app.get(job.id).status.value, "failed")
+
+    def test_a_cancel_is_refused_and_the_job_stays_queued(self):
+        job = self.add.enqueue(1, 2)
+
+        response = self.post(f"/jobs/{job.id}/cancel")
+
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.app.get(job.id).status.value, "queued")
+
+    def test_a_pause_is_refused_and_the_schedule_is_not_stored_as_paused(self):
+        response = self.post("/schedules/clock.tick/pause")
+
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.app.schedules(), [])
+
+    def test_a_run_is_refused_and_no_job_is_queued(self):
+        response = self.post("/schedules/clock.tick/run")
+
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.app.jobs().items, [])
+
+    def test_every_action_the_dashboard_has_is_refused(self):
+        job = self.add.enqueue(1, 2)
+        paths = [f"/jobs/{job.id}/{action}" for action in JOB_ACTIONS]
+        paths += [f"/schedules/clock.tick/{action}" for action in SCHEDULE_ACTIONS]
+
+        statuses = {path.rpartition("/")[2]: self.post(path).status for path in paths}
+
+        self.assertEqual(
+            statuses, {"retry": 403, "cancel": 403, "pause": 403, "resume": 403, "run": 403}
+        )
+
+    def test_an_action_is_refused_whatever_the_method(self):
+        job = self.add.enqueue(1, 2)
+
+        response = self.get(f"/jobs/{job.id}/cancel")
+
+        self.assertEqual(response.status, 403)
+        self.assertNotIn("Allow", dict(response.headers))
+
+    def test_a_job_page_has_no_buttons(self):
+        failed = self.boom.enqueue()
+        self.app.drain()
+        queued = self.add.enqueue(1, 2)
+
+        pages = self.html(f"/jobs/{failed.id}") + self.html(f"/jobs/{queued.id}")
+
+        self.assertNotIn("<form", pages)
+        self.assertEqual(
+            self.data(f"/api/jobs/{failed.id}")["actions"], {"retry": False, "cancel": False}
+        )
+
+    def test_the_schedules_page_has_no_buttons_and_no_column_for_them(self):
+        page = self.html("/schedules")
+
+        self.assertIn("clock.tick", page)
+        self.assertNotIn("<form", page)
+        self.assertNotIn("Actions", page)
+        self.assertEqual(self.data("/api/schedules")["read_only"], True)
+
+    def test_the_pages_are_served_as_before(self):
+        job = self.add.enqueue(1, 2)
+
+        statuses = [
+            self.get(path).status
+            for path in ("/", "/jobs", f"/jobs/{job.id}", "/schedules", "/api/overview", "/static/app.js")
+        ]
+
+        self.assertEqual(statuses, [200, 200, 200, 200, 200, 200])
+
+    def test_a_mounted_wsgi_app_refuses_a_posted_action(self):
+        job = self.add.enqueue(1, 2)
+        application = wsgi(self.app, read_only=True)
+        environ = {}
+        setup_testing_defaults(environ)
+        environ.update(REQUEST_METHOD="POST", PATH_INFO=f"/jobs/{job.id}/cancel")
+        started = []
+
+        list(application(environ, lambda status, headers: started.append(status)))
+
+        self.assertEqual(started, ["403 Forbidden"])
+        self.assertEqual(self.app.get(job.id).status.value, "queued")
+
+    def test_a_mounted_asgi_app_refuses_a_posted_action(self):
+        job = self.add.enqueue(1, 2)
+        application = asgi(self.app, read_only=True)
+        scope = {"type": "http", "method": "POST", "path": f"/jobs/{job.id}/cancel"}
+        sent = []
+
+        async def receive():
+            return {"type": "http.request"}
+
+        async def send(message):
+            sent.append(message)
+
+        asyncio.run(application(scope, receive, send))
+
+        self.assertEqual(sent[0]["status"], 403)
+        self.assertEqual(self.app.get(job.id).status.value, "queued")
+
+
+class StatusNoteTests(DashboardCase):
+    def test_the_overview_says_what_queued_held_and_waiting_mean(self):
+        self.add.enqueue(1, 2)
+
+        page = self.html("/")
+
+        self.assertIn("<strong>queued</strong> for a worker to take, now or at its run time", page)
+        self.assertIn("<strong>held</strong> kept back while its task is at its limit", page)
+        self.assertIn("<strong>waiting</strong> runs after another job that has not finished", page)
+
+    def test_an_empty_overview_has_no_legend(self):
+        self.assertNotIn('class="legend"', self.html("/"))
+
+    def test_a_waiting_job_says_what_waiting_means_on_its_badge(self):
+        first = self.add.enqueue(1, 2)
+        second = self.add.with_options(after=first).enqueue(3, 4)
+
+        page = self.html(f"/jobs/{second.id}")
+
+        self.assertIn(
+            '<span class="status status-waiting" title="runs after another job that has not finished">waiting</span>',
+            page,
+        )
+
+    def test_a_finished_job_has_a_badge_without_a_note(self):
+        job = self.add.enqueue(1, 2)
+        self.app.drain()
+
+        page = self.html(f"/jobs/{job.id}")
+
+        self.assertIn('<span class="status status-success">success</span>', page)
+
+
 class PlumbingTests(DashboardCase):
     def test_static_files_are_served_with_their_types_and_cached(self):
         for name, content_type in (("style.css", "text/css"), ("app.js", "text/javascript")):
@@ -765,6 +913,45 @@ class CommandLineTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stderr(io.StringIO()):
                 build_parser().parse_args(["dashboard", "--port", "70000"])
+
+    def test_read_only_is_off_unless_asked_for(self):
+        args = build_parser().parse_args(["dashboard", "--app", "x:app"])
+
+        self.assertIs(args.read_only, False)
+
+    def test_the_command_serves_a_read_only_dashboard_when_asked(self):
+        app = self.sqlite_app()
+
+        @app.task(name="math.add")
+        def add(a, b):
+            return a + b
+
+        job = add.enqueue(1, 2)
+        served = []
+
+        class Captured:
+            def __init__(self, dashboard, host, port):
+                served.append(dashboard)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *raised):
+                return None
+
+        class Instant(threading.Event):
+            def wait(self, timeout=None):
+                return True
+
+        with (
+            mock.patch("tinyjobs.dashboard.server.DashboardServer", Captured),
+            mock.patch("tinyjobs.cli.commands.dashboard.Event", Instant),
+        ):
+            code = main(["dashboard", "--port", "0", "--read-only"], app=app)
+
+        response = served[0].respond(request(f"/jobs/{job.id}/cancel", method="POST"))
+        self.assertEqual((code, response.status), (0, 403))
+        self.assertEqual(app.get(job.id).status.value, "queued")
 
     def test_the_command_runs_from_a_thread_and_restores_the_handlers(self):
         app = self.sqlite_app()

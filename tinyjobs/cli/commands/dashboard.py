@@ -30,13 +30,18 @@ class DashboardCommand(Command):
             metavar="PORT",
             help=f"port to listen on (default: {DEFAULT_PORT}; 0 for any free one)",
         )
+        parser.add_argument(
+            "--read-only",
+            action="store_true",
+            help="show the pages without the buttons, and refuse retry, cancel, pause, resume and run",
+        )
 
     def run(self, args: argparse.Namespace) -> int:
         app = self.resolve_app(args)
         from ...dashboard.server import DashboardServer
 
         try:
-            server = DashboardServer(Dashboard(app), args.host, args.port)
+            server = DashboardServer(Dashboard(app, read_only=args.read_only), args.host, args.port)
         except OSError as error:
             raise ConfigurationError(
                 bind_problem(
