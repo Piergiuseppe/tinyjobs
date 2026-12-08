@@ -18,8 +18,15 @@ def onboard(user_id: int) -> None:
 
 `step(name, function, *args, **kwargs)` calls `function(*args, **kwargs)` and records what it
 returns under `name`, in the store, with the job. In an `async def` task it is
-`await astep(name, function, ...)`, which awaits the function if it is async. If `mark_onboarded`
-raises, the next attempt reads the profile back from the store and sends no second email.
+`await astep(name, function, ...)`, which awaits the function if it is async.
+
+A step that finished needs no code of yours. If `mark_onboarded` raises, the next attempt calls
+neither `fetch_profile` nor `send_welcome`: `step` finds both recorded, hands the profile back
+from the store and sends no second email. There is nothing to check and nothing to skip by hand.
+
+Both are typed after the function they are given: a type checker refuses arguments
+`fetch_profile` does not take, and knows that `profile` is what it returns. A lambda is checked
+the same way and reads as the call itself: `step("fetch", lambda: fetch_profile(user_id))`.
 
 Delivery is still [at-least-once](guarantees.md), one step at a time instead of one job at a time:
 a worker that dies after the email left and before the step was recorded runs that step again.
@@ -27,19 +34,37 @@ What steps add is that the next attempt knows.
 
 ## A step that did not finish
 
-Before it calls the function, tinyjobs records that the step has started. An attempt that finds a
-step started and not finished cannot know how far it got, and says so:
+The one case left to you is the step that started and never finished: the worker died, the job
+was taken back, or the function raised, somewhere around the call. Did the email leave? tinyjobs
+cannot know, only the provider does. So tinyjobs records that a step has started before it calls
+the function, runs that step again on the next attempt, and gives the function what it needs to
+decide.
+
+With a provider that takes an idempotency key, that is one value and no branch:
 
 ```python
 from tinyjobs import current_step
 
 
 def send_welcome(email: str) -> None:
-    here = current_step.get()
-    if here.interrupted and provider.was_sent(here.key):
-        return
-    provider.send(to=email, template="welcome", idempotency_key=here.key)
+    provider.send(to=email, template="welcome", idempotency_key=current_step.get().key)
 ```
+
+The key is the same on every attempt, so the provider drops the second request itself, for as
+long as it remembers the key. With a provider that takes none, ask it first, and only on the
+attempt that has a reason to:
+
+```python
+def send_welcome(email: str) -> None:
+    here = current_step.get()
+    if here.interrupted and provider.was_sent(reference=here.key):
+        return
+    provider.send(to=email, template="welcome", reference=here.key)
+```
+
+`interrupted` is true only there, on a step an earlier attempt started and did not finish; on a
+first run the question is not asked. Without a key this makes a second send unlikely, not
+impossible: an attempt that lost its job may still be inside the function when the next one asks.
 
 `current_step.get()` is the step the function runs as; outside a step's function, the task's
 own body included, it raises `LookupError` and `current_step.get(None)` returns `None`:
@@ -154,8 +179,10 @@ steps, run it through an [eager or in-memory app](testing-your-tasks.md). The jo
 isolated task has a store of its own on `memory://`, so isolated steps need a file or a server.
 
 A blocking function in an async task goes through a thread:
-`await astep("render", asyncio.to_thread, render_pdf, document_id)`. Steps run at once need names
-of their own and an `asyncio.TaskGroup`, which cancels the others when one fails;
+`await astep("render", lambda: asyncio.to_thread(render_pdf, document_id))`. Handing
+`asyncio.to_thread` and its arguments to `astep` one by one runs the same, but pyright reports
+the call, as it does for any helper that takes a function and its arguments. Steps run at once
+need names of their own and an `asyncio.TaskGroup`, which cancels the others when one fails;
 `asyncio.gather` leaves them running after the attempt has ended, where their results are refused.
 
 ## Things steps are used for

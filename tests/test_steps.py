@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import importlib.util
+import os
+import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -30,7 +34,7 @@ from tinyjobs import (
 from tinyjobs.backends.sqlite.backend import DatabaseBusyError
 from tinyjobs.services import stepping
 from tinyjobs.status import JobStatus
-from tests.test_isolated import run_script
+from tests.test_isolated import REPO, REPO_ON_PATH, run_script
 from tests.test_worker import WorkerTestCase
 
 THREADS_INHERIT = bool(getattr(sys.flags, "thread_inherit_context", 0))
@@ -1244,3 +1248,118 @@ class StoredStepTests(StepTestCase):
             await self.app.adrain()
 
         self.assertEqual((await self.app.aget(job.id)).result(), 2)
+
+
+TYPED_FUNCTIONS = """
+import asyncio
+from functools import partial
+from typing import assert_type
+
+from tinyjobs import astep, step
+
+
+def fetch_profile(user_id: int, *, fresh: bool = False) -> dict[str, str]:
+    return {}
+
+
+async def fetch_remote(user_id: int) -> dict[str, str]:
+    return {}
+
+
+def render_pdf(document_id: int) -> bytes:
+    return b""
+"""
+
+WELL_TYPED_CALLS = (
+    TYPED_FUNCTIONS
+    + """
+
+def onboard(user_id: int) -> None:
+    assert_type(step("fetch", fetch_profile, user_id), dict[str, str])
+    assert_type(step("fresh", fetch_profile, user_id, fresh=True), dict[str, str])
+    assert_type(step("lambda", lambda: fetch_profile(user_id)), dict[str, str])
+    assert_type(step("partial", partial(fetch_profile, user_id)), dict[str, str])
+
+
+async def aonboard(user_id: int) -> None:
+    assert_type(await astep("remote", fetch_remote, user_id), dict[str, str])
+    assert_type(await astep("local", fetch_profile, user_id), dict[str, str])
+    assert_type(await astep("lambda", lambda: fetch_remote(user_id)), dict[str, str])
+    assert_type(await astep("partial", partial(fetch_remote, user_id)), dict[str, str])
+    assert_type(await astep("thread", lambda: asyncio.to_thread(render_pdf, user_id)), bytes)
+"""
+)
+
+BADLY_TYPED_CALLS = (
+    TYPED_FUNCTIONS
+    + """
+
+def onboard() -> None:
+    step("text for a number", fetch_profile, "seven")
+    step("nothing for a number", fetch_profile)
+    step("unknown keyword", fetch_profile, 7, stale=True)
+    step("text inside a lambda", lambda: fetch_profile("seven"))
+
+
+async def aonboard() -> None:
+    await astep("text for a number", fetch_remote, "seven")
+    await astep("nothing for a number", fetch_remote)
+    await astep("text inside a lambda", lambda: fetch_remote("seven"))
+"""
+)
+
+MYPY = [
+    sys.executable,
+    "-m",
+    "mypy",
+    "--config-file=",
+    "--follow-imports=silent",
+    "--no-error-summary",
+    "--hide-error-context",
+    f"--cache-dir={os.devnull}",
+]
+MYPY_ERROR = re.compile(r":(\d+): error: .*\[([a-z-]+)\]$", re.MULTILINE)
+
+
+def type_checked(source: str) -> subprocess.CompletedProcess:
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "typed_steps.py"
+        script.write_text(source)
+        return subprocess.run(
+            [*MYPY, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=REPO,
+            env=REPO_ON_PATH,
+        )
+
+
+def refused_calls(source: str) -> dict[str, str]:
+    lines = source.splitlines()
+    report = type_checked(source).stdout
+    return {lines[int(number) - 1].strip(): code for number, code in MYPY_ERROR.findall(report)}
+
+
+@unittest.skipUnless(importlib.util.find_spec("mypy"), "needs mypy to check the types")
+class TypedStepTests(unittest.TestCase):
+    def test_a_step_has_the_type_its_function_returns(self):
+        checked = type_checked(WELL_TYPED_CALLS)
+
+        self.assertEqual((checked.returncode, checked.stdout), (0, ""), checked.stderr)
+
+    def test_a_step_given_arguments_its_function_does_not_take_is_refused(self):
+        refused = refused_calls(BADLY_TYPED_CALLS)
+
+        self.assertEqual(
+            refused,
+            {
+                'step("text for a number", fetch_profile, "seven")': "arg-type",
+                'step("nothing for a number", fetch_profile)': "call-arg",
+                'step("unknown keyword", fetch_profile, 7, stale=True)': "call-arg",
+                'step("text inside a lambda", lambda: fetch_profile("seven"))': "arg-type",
+                'await astep("text for a number", fetch_remote, "seven")': "call-overload",
+                'await astep("nothing for a number", fetch_remote)': "call-overload",
+                'await astep("text inside a lambda", lambda: fetch_remote("seven"))': "arg-type",
+            },
+        )

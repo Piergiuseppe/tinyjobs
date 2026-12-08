@@ -2659,6 +2659,16 @@ jobs without knowing their steps: the foreign key takes them on SQLite and Postg
 the retention sweep of a current worker looks through the jobs that recorded a step, oldest
 look first and no more per sweep than it would prune, and drops the steps of those that are gone.
 
+**Types.** `step` takes the function's own parameters and returns its own type, the shape of
+`asyncio.to_thread`, so the call is checked where it is written and the lambda form is checked
+too. `astep` has to say two things, the value of an async function and the value of a plain one,
+and no single signature says both to both checkers: a union of the two is `Never` to mypy for
+every async function, which is what `astep` is for, while two overloads are right in mypy and in
+pyright except for a helper that takes a function and its arguments, such as `asyncio.to_thread`,
+handed over bare, which pyright 1.1.414 reports. The overloads lose the rarer case, and the lambda
+form covers it. A changed signature is a public change, so it goes in a minor release. The
+suite checks both functions with mypy, calls that must pass and calls that must not.
+
 **What it is not.** No timer that outlives the worker, no waiting on an event, no child workflows,
 no per-step retry policy, no compensation run for you. `Retry(in_=...)` after the finished steps is
 the wait, a loop inside the function is the per-step retry, and the rest is where a queue turns
@@ -3795,6 +3805,10 @@ and documented, so a task can read the id of the job it runs as and use it as an
 `step` and `astep`: a call inside a job that is recorded with it, so a retry skips what finished and
 is told what was cut off, with progress saved inside a step, on every store and in every kind of
 task. The store grows a table and four verbs, and the release before keeps working beside it.
+
+**v0.22, typed steps**
+`step` and `astep` typed after the function they are given, so a type checker sees through them
+to its arguments and its result.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After
