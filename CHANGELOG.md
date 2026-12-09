@@ -20,6 +20,10 @@ versions are the `SCHEMA_VERSION` of each backend.
   it in a subclass no longer reaches the package, which calls the new name. Code that used none
   of them changes nothing.
 
+### Fixed
+- `worker.run()` with `loops=` returns once the threads of its extra loops have ended. It
+  could return an instant before the last of them had.
+
 ## 0.22.0 - 2026-12-08
 
 ### Added
