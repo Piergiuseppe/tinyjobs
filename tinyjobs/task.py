@@ -117,8 +117,8 @@ class Task:
         self, options: EnqueueOptions, args: tuple, kwargs: dict
     ) -> Job:
         payload = self.bind(args, kwargs)
-        await self._app.ensure_connected()
-        return await self._app.send_settled(self._name, payload, options)
+        await self._app._ensure_connected()
+        return await self._app._send_settled(self._name, payload, options)
 
     async def aenqueue(self, *args: Any, **kwargs: Any) -> Job:
         return await self.aenqueue_with(self._options, args, kwargs)

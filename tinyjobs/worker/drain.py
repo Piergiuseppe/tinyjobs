@@ -57,7 +57,7 @@ class Drain:
 
     def _prepare_run(self) -> None:
         self._executors = ExecutorResolver(
-            concurrency=1, widens=True, process_setup=self._app.process_setup
+            concurrency=1, widens=True, process_setup=self._app._process_setup
         )
         self._stopping = Flag()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -92,11 +92,11 @@ class Drain:
         return await self._attached(partial(self._run_job, job_id))
 
     async def _attached(self, running: Callable[[], Awaitable[T]]) -> T:
-        await self._app.ensure_connected()
+        await self._app._ensure_connected()
         if self._limited:
             assert_limits_supported(self._app.backend, self._app.registry)
             await release_held_elsewhere(self._app.backend, self._app.registry, self._queues)
-        self._app.attach(self)
+        self._app._attach(self)
         self._loop = asyncio.get_running_loop()
         self._finished.clear()
         self._renewal.open()
@@ -104,7 +104,7 @@ class Drain:
             return await running()
         finally:
             self._renewal.close()
-            closing = self._app.detach(self)
+            closing = self._app._detach(self)
             self._executors.shutdown()
             self._prepare_run()
             self._finished.set()
@@ -211,8 +211,8 @@ class Drain:
 
     async def _attempt(self, job: Job, task: "Task") -> None:
         current_runner.set(self)
-        await self._app.execution.execute(
-            self._app.bind(job), task, self._executors, held_until=_lease_end
+        await self._app._execution.execute(
+            self._app._bind(job), task, self._executors, held_until=_lease_end
         )
 
 

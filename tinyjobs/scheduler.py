@@ -59,7 +59,7 @@ class Scheduler:
 
     async def _watch(self) -> None:
         await self._app.ready()
-        declared = self._app.scheduling.declared()
+        declared = self._app._scheduling.declared()
         if not declared:
             logger.debug("no cron tasks registered, scheduler idle")
             return
@@ -86,8 +86,8 @@ class Scheduler:
             await self._pause(self._sleep_for(tick))
 
     async def tick(self) -> Tick:
-        await self._app.ensure_connected()
-        tick = await self._app.scheduling.fire_due(self._grace)
+        await self._app._ensure_connected()
+        tick = await self._app._scheduling.fire_due(self._grace)
         for job in tick.created:
             logger.info(
                 "schedule %s created job %s",
@@ -121,7 +121,7 @@ class Scheduler:
     async def _register(self) -> None:
         while not self._stopping.is_set():
             try:
-                await self._app.scheduling.register()
+                await self._app._scheduling.register()
             except AppClosedError:
                 logger.info("the app was closed; the scheduler is stopping")
                 self.stop()

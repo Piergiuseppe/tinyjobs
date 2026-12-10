@@ -131,7 +131,7 @@ class WorkerMetricsTests(unittest.IsolatedAsyncioTestCase):
     def test_the_collector_is_one_per_app_and_shared_by_its_lanes(self):
         metrics = self.app.metrics
         self.assertIs(self.app.metrics, metrics)
-        self.assertIs(self.app.lane().metrics, metrics)
+        self.assertIs(self.app._lane().metrics, metrics)
 
     async def test_an_outcome_the_store_refuses_counts_as_nothing_and_ends_the_run(self):
         @self.app.task

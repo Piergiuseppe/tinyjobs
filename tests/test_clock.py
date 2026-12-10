@@ -340,9 +340,9 @@ class ClockEdgeTests(unittest.TestCase):
             return None
 
         app.start()
-        app.run_sync(app.scheduling.register, name="register")
+        app.run_sync(app._scheduling.register, name="register")
         clock.shift = 120.0
-        app.run_sync(lambda: app.scheduling.fire_due(60.0), name="fire")
+        app.run_sync(lambda: app._scheduling.fire_due(60.0), name="fire")
         self.assertEqual(app.counts().get("queued"), 1)
 
     def test_a_naive_datetime_run_at_is_local_time(self):

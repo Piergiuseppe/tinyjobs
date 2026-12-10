@@ -5,14 +5,16 @@ import concurrent.futures
 import sys
 import time
 import weakref
+import warnings
 from contextlib import (
     AbstractAsyncContextManager,
     asynccontextmanager,
     nullcontext,
     suppress,
 )
+from dataclasses import dataclass
 from functools import partial
-from typing import Any, AsyncIterator, Callable, Coroutine, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Coroutine, Sequence, TypeVar
 
 from .backends.base import Backend
 from .backends.loader import (
@@ -100,12 +102,50 @@ WRITING_CALLS = frozenset(
      "pause_schedule", "resume_schedule", "run_schedule", "step", "save"}
 )
 
+INTERNAL_NAMES = {
+    "bind": "_bind",
+    "send_settled": "_send_settled",
+    "settle": "_settle_job",
+    "ensure_connected": "_ensure_connected",
+    "reopen": "_reopen",
+    "forget_inherited_connection": "_forget_inherited_connection",
+    "host": "_host",
+    "unhost": "_unhost",
+    "lane": "_lane",
+    "attach": "_attach",
+    "detach": "_detach",
+    "close_by": "_close_by",
+    "close_after": "_close_after",
+    "dispatch": "_dispatch",
+    "lifecycle": "_lifecycle",
+    "execution": "_execution",
+    "stepping": "_stepping",
+    "scheduling": "_scheduling",
+    "health": "_health",
+    "serialization": "_serialization",
+    "process_setup": "_process_setup",
+    "loop_bound": "_loop_bound",
+}
+INTERNAL_NAME_MESSAGE = (
+    "TinyJobs.{name} was never part of the public API and goes away in 0.24; "
+    "it is TinyJobs.{private} until then"
+)
 T = TypeVar("T")
 
 _apps: "weakref.WeakSet[TinyJobs]" = weakref.WeakSet()
 _inherited: list[ManagedBackend] = []
 Listener = TypeVar("Listener", bound=Callable[..., Any])
 Attempt = tuple[concurrent.futures.Future, asyncio.AbstractEventLoop]
+
+
+@dataclass(frozen=True, slots=True)
+class _Services:
+    dispatch: DispatchService
+    lifecycle: JobLifecycleService
+    execution: ExecutionService
+    stepping: StepService
+    scheduling: SchedulingService
+    health: HealthService
 
 
 class TinyJobs:
@@ -143,13 +183,8 @@ class TinyJobs:
         self._runner = LoopRunner()
         when_collected(self, self._runner.close_here)
         self._backend: ManagedBackend | None = None
-        self._dispatch: DispatchService | None = None
+        self._services: _Services | None = None
         self._cold: tuple[Backend, DispatchService] | None = None
-        self._lifecycle: JobLifecycleService | None = None
-        self._execution: ExecutionService | None = None
-        self._stepping: StepService | None = None
-        self._scheduling: SchedulingService | None = None
-        self._health: HealthService | None = None
         self._connecting: Attempt | None = None
         self._lock_guard = tracked_lock()
         self._closed = False
@@ -174,10 +209,6 @@ class TinyJobs:
         return self._eager
 
     @property
-    def process_setup(self) -> Callable[[], Any] | None:
-        return self._process_setup
-
-    @property
     def retention(self) -> RetentionPolicy:
         return self._retention
 
@@ -190,36 +221,32 @@ class TinyJobs:
         return self._registry
 
     @property
-    def serialization(self) -> SerializationService:
-        return self._serialization
-
-    @property
     def backend(self) -> ManagedBackend:
         return self._connected("_backend")
 
     @property
-    def dispatch(self) -> DispatchService:
-        return self._connected("_dispatch")
+    def _dispatch(self) -> DispatchService:
+        return self._connected("_services").dispatch
 
     @property
-    def lifecycle(self) -> JobLifecycleService:
-        return self._connected("_lifecycle")
+    def _lifecycle(self) -> JobLifecycleService:
+        return self._connected("_services").lifecycle
 
     @property
-    def execution(self) -> ExecutionService:
-        return self._connected("_execution")
+    def _execution(self) -> ExecutionService:
+        return self._connected("_services").execution
 
     @property
-    def stepping(self) -> StepService:
-        return self._connected("_stepping")
+    def _stepping(self) -> StepService:
+        return self._connected("_services").stepping
 
     @property
-    def scheduling(self) -> SchedulingService:
-        return self._connected("_scheduling")
+    def _scheduling(self) -> SchedulingService:
+        return self._connected("_services").scheduling
 
     @property
-    def health(self) -> HealthService:
-        return self._connected("_health")
+    def _health(self) -> HealthService:
+        return self._connected("_services").health
 
     def _connected(self, name: str) -> Any:
         part = getattr(self, name)
@@ -248,18 +275,18 @@ class TinyJobs:
                 refuse()
         return self._runner.run(factory, name=name, async_name=async_name)
 
-    def bind(self, job: Job | None) -> Job | None:
+    def _bind(self, job: Job | None) -> Job | None:
         return job.bound_to(self) if job is not None else None
 
-    async def send_settled(
+    async def _send_settled(
         self, name: str, payload: JobPayload, options: EnqueueOptions
     ) -> Job:
-        sent = self.dispatch.prepare(name, payload, options)
+        sent = self._dispatch.prepare(name, payload, options)
         stored = await self.backend.enqueue(sent)
-        return await self.settle(stored, inserted=stored.id == sent.id)
+        return await self._settle_job(stored, inserted=stored.id == sent.id)
 
-    async def settle(self, job: Job, *, inserted: bool = False) -> Job:
-        bound = self.bind(job)
+    async def _settle_job(self, job: Job, *, inserted: bool = False) -> Job:
+        bound = self._bind(job)
         if not self._eager:
             return bound
         if not getattr(self.backend, "claims_by_id", True):
@@ -272,7 +299,7 @@ class TinyJobs:
             await asyncio.sleep(LOOP_POLL_SECONDS / 10)
         return bound
 
-    async def ensure_connected(self) -> None:
+    async def _ensure_connected(self) -> None:
         await settled()
         if self._closed:
             raise AppClosedError(CLOSED_MESSAGE)
@@ -282,16 +309,16 @@ class TinyJobs:
             await self.backend.follow_clock()
 
     async def ready(self) -> None:
-        await self.reopen()
+        await self._reopen()
         await self._connect()
 
-    async def reopen(self) -> None:
+    async def _reopen(self) -> None:
         await settled()
         self._closed = False
         self._shutting = False
 
     @property
-    def loop_bound(self) -> bool:
+    def _loop_bound(self) -> bool:
         return loop_bound(self._url)
 
     async def _connect(self) -> None:
@@ -399,41 +426,36 @@ class TinyJobs:
             raise AppClosedError(CLOSED_MESSAGE)
 
     def _publish(self, backend: ManagedBackend) -> None:
-        self._dispatch = DispatchService(
+        dispatch = DispatchService(
             backend,
             self._serialization,
             self._clock,
             self._default_queue,
             self._registry,
         )
-        self._lifecycle = JobLifecycleService(
+        lifecycle = JobLifecycleService(
             backend, self._serialization, self._clock, self._max_result_bytes
         )
-        self._execution = ExecutionService(
-            self._serialization, self._lifecycle, self._hooks, self._clock
+        self._services = _Services(
+            dispatch=dispatch,
+            lifecycle=lifecycle,
+            execution=ExecutionService(self._serialization, lifecycle, self._hooks, self._clock),
+            stepping=StepService(backend, self._serialization, self._max_result_bytes),
+            scheduling=SchedulingService(backend, dispatch, self._registry, self._clock),
+            health=HealthService(backend, self._registry, self._clock),
         )
-        self._stepping = StepService(backend, self._serialization, self._max_result_bytes)
-        self._scheduling = SchedulingService(
-            backend, self._dispatch, self._registry, self._clock
-        )
-        self._health = HealthService(backend, self._registry, self._clock)
         self._backend = backend
         self._cold = None
         self._closes = 0
 
-    def forget_inherited_connection(self) -> None:
+    def _forget_inherited_connection(self) -> None:
         self._workers = set()
         self._closing_after = set()
         self._shutting = False
         if self._backend is not None:
             _inherited.append(self._backend)
         self._backend = None
-        self._dispatch = None
-        self._lifecycle = None
-        self._execution = None
-        self._stepping = None
-        self._scheduling = None
-        self._health = None
+        self._services = None
         self._connecting = None
         self._backend_closing = None
 
@@ -525,8 +547,8 @@ class TinyJobs:
         chosen = EnqueueOptions().merged_with(**options)
         if tx is not None:
             return await self.aenqueue_in(tx, name, payload, chosen)
-        await self.ensure_connected()
-        return await self.send_settled(name, payload, chosen)
+        await self._ensure_connected()
+        return await self._send_settled(name, payload, chosen)
 
     def send(
         self,
@@ -552,11 +574,11 @@ class TinyJobs:
         self._refuse_eager_join()
         parts = self._joined_parts()
         if parts is None:
-            await self.ensure_connected()
-            parts = self.backend, self.dispatch
+            await self._ensure_connected()
+            parts = self.backend, self._dispatch
         backend, dispatch = parts
         job = self._joining(name, payload, options, backend, dispatch)
-        return self.bind((await backend.aenqueue_in(tx, [job]))[0])
+        return self._bind((await backend.aenqueue_in(tx, [job]))[0])
 
     def enqueue_in(
         self,
@@ -572,11 +594,11 @@ class TinyJobs:
         if parts is None:
             if self._closed:
                 raise AppClosedError(CLOSED_MESSAGE)
-            self._runner.run(self.ensure_connected, name=call)
-            parts = self.backend, self.dispatch
+            self._runner.run(self._ensure_connected, name=call)
+            parts = self.backend, self._dispatch
         backend, dispatch = parts
         job = self._joining(name, payload, options, backend, dispatch)
-        return self.bind(backend.enqueue_in(tx, [job])[0])
+        return self._bind(backend.enqueue_in(tx, [job])[0])
 
     def _refuse_eager_join(self) -> None:
         if self._eager:
@@ -588,15 +610,15 @@ class TinyJobs:
             raise UnsupportedCapabilityError(IN_MEMORY_JOIN_MESSAGE)
 
     def _joined_parts(self) -> tuple[Backend, DispatchService] | None:
-        if self._dispatch is not None:
-            return self.backend, self.dispatch
+        if self._services is not None:
+            return self.backend, self._dispatch
         return self._cold_parts()
 
     def _cold_parts(self) -> tuple[Backend, DispatchService] | None:
         if not joins_cold(self._url):
             return None
         with self._lock_guard:
-            if self._dispatch is not None:
+            if self._services is not None:
                 return None
             if self._closed:
                 raise AppClosedError(CLOSED_MESSAGE)
@@ -629,8 +651,8 @@ class TinyJobs:
         return dispatch.prepare(name, payload, options)
 
     async def aget(self, job_id: str) -> Job | None:
-        await self.ensure_connected()
-        return self.bind(await self.backend.get(job_id))
+        await self._ensure_connected()
+        return self._bind(await self.backend.get(job_id))
 
     def get(self, job_id: str) -> Job | None:
         return self.run_sync(partial(self.aget, job_id), name="get")
@@ -643,33 +665,33 @@ class TinyJobs:
         limit: int = 100,
         cursor: str | None = None,
     ) -> Page:
-        await self.ensure_connected()
+        await self._ensure_connected()
         page = await self.backend.list(
             status=status, queue=queue, limit=limit, cursor=cursor
         )
         for job in page.items:
-            self.bind(job)
+            self._bind(job)
         return page
 
     def jobs(self, **options: Any) -> Page:
         return self.run_sync(partial(self.ajobs, **options), name="jobs")
 
     async def acancel(self, job_id: str) -> bool:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.cancel(job_id)
 
     def cancel(self, job_id: str) -> bool:
         return self.run_sync(partial(self.acancel, job_id), name="cancel")
 
     async def aretry(self, job_id: str) -> bool:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.requeue(job_id)
 
     def retry(self, job_id: str) -> bool:
         return self.run_sync(partial(self.aretry, job_id), name="retry")
 
     async def apurge(self, policy: RetentionPolicy | None = None) -> int | None:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.purge(
             policy or self._retention, self._clock.now()
         )
@@ -678,15 +700,15 @@ class TinyJobs:
         return self.run_sync(partial(self.apurge, policy), name="purge")
 
     async def acounts(self) -> dict[str, int]:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.counts_by_status()
 
     def counts(self) -> dict[str, int]:
         return self.run_sync(self.acounts, name="counts")
 
     async def astats(self) -> Stats:
-        await self.ensure_connected()
-        return await self.health.stats()
+        await self._ensure_connected()
+        return await self._health.stats()
 
     def stats(self) -> Stats:
         return self.run_sync(self.astats, name="stats")
@@ -694,8 +716,8 @@ class TinyJobs:
     async def acheck(
         self, *, max_wait: float | None = None, store_warnings: bool = False
     ) -> list[Finding]:
-        await self.ensure_connected()
-        return await self.health.check(max_wait=max_wait, store_warnings=store_warnings)
+        await self._ensure_connected()
+        return await self._health.check(max_wait=max_wait, store_warnings=store_warnings)
 
     def check(
         self, *, max_wait: float | None = None, store_warnings: bool = False
@@ -716,14 +738,14 @@ class TinyJobs:
                 self._runner.close()
 
     async def aexecutions(self, job_id: str) -> list:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.executions(job_id)
 
     def executions(self, job_id: str) -> list:
         return self.run_sync(partial(self.aexecutions, job_id), name="executions")
 
     async def asteps(self, job_id: str) -> list[Step]:
-        await self.ensure_connected()
+        await self._ensure_connected()
         if not self.backend.capabilities.steps:
             return []
         return await self.backend.steps(job_id)
@@ -732,29 +754,29 @@ class TinyJobs:
         return self.run_sync(partial(self.asteps, job_id), name="steps")
 
     async def aschedules(self) -> list[ScheduleState]:
-        await self.ensure_connected()
+        await self._ensure_connected()
         return await self.backend.schedules()
 
     def schedules(self) -> list[ScheduleState]:
         return self.run_sync(self.aschedules, name="schedules")
 
     async def apause_schedule(self, name: str) -> bool:
-        await self.ensure_connected()
-        return await self.scheduling.pause(name)
+        await self._ensure_connected()
+        return await self._scheduling.pause(name)
 
     def pause_schedule(self, name: str) -> bool:
         return self.run_sync(partial(self.apause_schedule, name), name="pause_schedule")
 
     async def aresume_schedule(self, name: str) -> bool:
-        await self.ensure_connected()
-        return await self.scheduling.resume(name)
+        await self._ensure_connected()
+        return await self._scheduling.resume(name)
 
     def resume_schedule(self, name: str) -> bool:
         return self.run_sync(partial(self.aresume_schedule, name), name="resume_schedule")
 
     async def arun_schedule(self, name: str) -> Job:
-        await self.ensure_connected()
-        return await self.asend(name, key=self.scheduling.run_key(name))
+        await self._ensure_connected()
+        return await self.asend(name, key=self._scheduling.run_key(name))
 
     def run_schedule(self, name: str) -> Job:
         return self.run_sync(partial(self.arun_schedule, name), name="run_schedule")
@@ -762,13 +784,13 @@ class TinyJobs:
     def decode(self, job: Job) -> JobPayload:
         return self._serialization.decode_payload(job)
 
-    def host(self, loop: asyncio.AbstractEventLoop) -> bool:
+    def _host(self, loop: asyncio.AbstractEventLoop) -> bool:
         return self._runner.host(loop)
 
-    def unhost(self, loop: asyncio.AbstractEventLoop) -> None:
+    def _unhost(self, loop: asyncio.AbstractEventLoop) -> None:
         self._runner.unhost(loop)
 
-    def lane(self) -> "TinyJobs":
+    def _lane(self) -> "TinyJobs":
         lane = TinyJobs(
             self._url,
             default_queue=self._default_queue,
@@ -821,26 +843,26 @@ class TinyJobs:
 
         return bind
 
-    def attach(self, worker: Worker | Drain) -> None:
+    def _attach(self, worker: Worker | Drain) -> None:
         with self._lock_guard:
             if self._shutting:
                 raise AppClosedError(CLOSED_MESSAGE)
             self._workers.add(worker)
 
-    def close_by(self, deadline: Deadline | None) -> None:
+    def _close_by(self, deadline: Deadline | None) -> None:
         runner = self._runner
         if deadline is None:
             runner.closing_by = runner.exit_by = None
             return
         runner.closing_by = _later(runner.closing_by, deadline)
 
-    def detach(self, worker: Worker | Drain, closing_by: Deadline | None = None) -> bool:
+    def _detach(self, worker: Worker | Drain, closing_by: Deadline | None = None) -> bool:
         with self._lock_guard:
             self._workers.discard(worker)
             if closing_by is not None:
                 self._runner.exit_by = _later(self._runner.exit_by, closing_by)
                 if self._shutting or worker in self._closing_after:
-                    self.close_by(closing_by)
+                    self._close_by(closing_by)
             if worker not in self._closing_after:
                 return False
             self._closing_after.discard(worker)
@@ -869,7 +891,7 @@ class TinyJobs:
             self._closing_after.add(inside)
             return True
 
-    def close_after(self, worker: Worker) -> bool:
+    def _close_after(self, worker: Worker) -> bool:
         with self._lock_guard:
             if worker not in self._workers:
                 return False
@@ -909,12 +931,7 @@ class TinyJobs:
         with self._lock_guard:
             backend, self._backend = self._backend, None
             self._cold = None
-            self._dispatch = None
-            self._lifecycle = None
-            self._execution = None
-            self._stepping = None
-            self._scheduling = None
-            self._health = None
+            self._services = None
             self._closed = True
             self._closes += 1
             closing = self._backend_closing
@@ -970,6 +987,19 @@ class TinyJobs:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
+    if not TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any:
+            private = INTERNAL_NAMES.get(name)
+            if private is None:
+                return object.__getattribute__(self, name)
+            warnings.warn(
+                INTERNAL_NAME_MESSAGE.format(name=name, private=private),
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return getattr(self, private)
+
 
 def _later(deadline: Deadline | None, other: Deadline) -> Deadline:
     return other if deadline is None or other.at > deadline.at else deadline
@@ -977,7 +1007,7 @@ def _later(deadline: Deadline | None, other: Deadline) -> Deadline:
 
 def _forget_inherited_connections() -> None:
     for app in list(_apps):
-        app.forget_inherited_connection()
+        app._forget_inherited_connection()
 
 
 after_fork_in_child(_forget_inherited_connections)

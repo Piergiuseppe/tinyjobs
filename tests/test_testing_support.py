@@ -194,7 +194,7 @@ class EagerTests(unittest.TestCase):
             beside.start()
             self.assertTrue(claimed.wait(5))
             threading.Timer(0.3, go.set).start()
-            settled = self.app.run_sync(partial(self.app.settle, job, inserted=True), name="settle")
+            settled = self.app.run_sync(partial(self.app._settle_job, job, inserted=True), name="settle")
             beside.join(5)
         self.assertEqual((settled.status, settled.result()), (JobStatus.SUCCESS, "done"))
 
@@ -222,7 +222,7 @@ class EagerTests(unittest.TestCase):
             with mock.patch.object(backend, "claim", drained), mock.patch.object(
                 backend, "claim_job", taken
             ):
-                seen.append((await self.app.settle(job)).status)
+                seen.append((await self.app._settle_job(job)).status)
 
         self.app._eager = False
         job = quick.enqueue()

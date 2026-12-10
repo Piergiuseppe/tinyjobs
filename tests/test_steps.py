@@ -629,7 +629,7 @@ class MisuseTests(StepTestCase):
             step("fetch", self.calls.append, 1)
 
         job = await handler.aenqueue()
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         backend = self.app.backend
         backend.capabilities = replace(backend.capabilities, steps=False)
         await self.app.adrain()
@@ -652,7 +652,7 @@ class MisuseTests(StepTestCase):
         self.assertIn("RuntimeError", failed.last_error)
 
     async def test_a_store_that_keeps_no_steps_is_not_asked_to_list_them(self):
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         backend = self.app.backend
         backend.capabilities = replace(backend.capabilities, steps=False)
 
@@ -703,7 +703,7 @@ class UnrecordableValueTests(StepTestCase):
         self.assertIn("the value of step 'fetch' is 52 bytes", failed.last_error)
 
     async def test_a_store_that_is_busy_for_a_moment_still_records_the_step(self):
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         save, failures = inner.save_step, [DatabaseBusyError("database is locked")] * 2
 
@@ -740,7 +740,7 @@ class UnrecordableValueTests(StepTestCase):
         self.assertEqual((steps["fetch"].done, steps["fetch"].value), (True, b'"xxxxxxxxxx"'))
 
     async def test_a_store_that_times_out_for_a_moment_still_records_the_step(self):
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         save, failures = inner.save_step, [TimeoutError("no answer in time")] * 2
 
@@ -1128,7 +1128,7 @@ class StoredStepTests(StepTestCase):
         def handler():
             return None
 
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         with (
             mock.patch.object(inner, "steps") as read,
@@ -1170,7 +1170,7 @@ class StoredStepTests(StepTestCase):
             for number in range(5):
                 step(f"item:{number}", lambda: None)
 
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         with mock.patch.object(inner, "steps", wraps=inner.steps) as read:
             job = await handler.aenqueue()
@@ -1186,7 +1186,7 @@ class StoredStepTests(StepTestCase):
                 for number in range(20):
                     group.create_task(astep(f"item:{number}", lambda: None))
 
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         with mock.patch.object(inner, "steps", wraps=inner.steps) as read:
             job = await handler.aenqueue()
@@ -1204,7 +1204,7 @@ class StoredStepTests(StepTestCase):
                 pass
             return await astep("second", lambda: 2)
 
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         failing = mock.AsyncMock(side_effect=[ConnectionError("gone"), []])
         with mock.patch.object(inner, "steps", failing):
@@ -1240,7 +1240,7 @@ class StoredStepTests(StepTestCase):
                 pass
             return await astep("fetch", lambda: 2)
 
-        await self.app.ensure_connected()
+        await self.app._ensure_connected()
         inner = self.app.backend._inner
         failing = mock.AsyncMock(side_effect=[ConnectionError("gone"), []])
         with mock.patch.object(inner, "steps", failing):

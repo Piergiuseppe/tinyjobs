@@ -162,8 +162,8 @@ class StepLedger:
         app = self.app
         if self._apart and in_memory(app.url):
             raise StepError(APART_MESSAGE)
-        await app.ensure_connected()
-        return app.stepping
+        await app._ensure_connected()
+        return app._stepping
 
     async def _known(self, steps: "StepService") -> dict[str, Step]:
         while self._recorded is None:

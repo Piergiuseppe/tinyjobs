@@ -84,7 +84,7 @@ class Stores(unittest.TestCase):
 
     def on(self, app: TinyJobs, call):
         async def connected():
-            await app.ensure_connected()
+            await app._ensure_connected()
             return await call()
 
         return app.run_sync(connected, name="test")

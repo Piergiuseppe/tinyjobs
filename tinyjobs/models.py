@@ -112,7 +112,7 @@ class Job:
         if self.result_payload is None:
             return None
         app = self._app_or_fail()
-        return app.serialization.decode_result(self.result_payload, self.codec)
+        return app._serialization.decode_result(self.result_payload, self.codec)
 
     def _absorb(self, other: "Job") -> "Job":
         for entry in fields(self):

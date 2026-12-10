@@ -441,7 +441,7 @@ class Verification:
                 if job.task != TASK:
                     continue
                 counted += 1
-                seen.add(int(app.serialization.decode_payload(job).args[0]))
+                seen.add(int(app.decode(job).args[0]))
                 if job.status is JobStatus.SUCCESS:
                     report.succeeded += 1
                     if job.finished_at is not None:

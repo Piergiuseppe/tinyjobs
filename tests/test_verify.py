@@ -429,13 +429,11 @@ class VerificationTests(ScratchCase):
         jobs.append(Job(id="r", task=verify.TASK, payload=str(PAGE + 8).encode(), codec="json",
                         queue=queue, status=JobStatus.RUNNING, worker_id="host/1/ab"))
 
-        class Serialization:
-            def decode_payload(self, job):
-                return JobPayload(args=(int(job.payload), 0.05))
-
         class Store:
             pages = []
-            serialization = Serialization()
+
+            def decode(self, job):
+                return JobPayload(args=(int(job.payload), 0.05))
 
             def jobs(self, *, queue, limit, cursor):
                 self.pages.append(cursor)

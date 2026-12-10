@@ -225,7 +225,7 @@ class Move:
 
     def _on(self, app: Any, call: Callable[[], Any]) -> Any:
         async def connected() -> Any:
-            await app.ensure_connected()
+            await app._ensure_connected()
             return await call()
 
         return app.run_sync(connected, name="move")
@@ -283,7 +283,7 @@ class Move:
 
     def _tell_apart(self) -> None:
         now = time.time()
-        payload, codec = self._new.serialization.encode_payload(JobPayload())
+        payload, codec = self._new._serialization.encode_payload(JobPayload())
         probe = Job(
             id=new_job_id(),
             task=PROBE_TASK,

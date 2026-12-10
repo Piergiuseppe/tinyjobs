@@ -545,7 +545,7 @@ class ScheduleCommandTests(FixtureApp, unittest.TestCase):
 
     def test_schedules_shows_the_next_run_once_registered(self):
         app = load_app("fixture_app:app").start()
-        app.run_sync(lambda: app.scheduling.register(), name="register")
+        app.run_sync(lambda: app._scheduling.register(), name="register")
         code, output = self.invoke("schedules", "--app", "fixture_app:app")
         self.assertEqual(code, 0)
         self.assertNotIn("not registered yet", output)

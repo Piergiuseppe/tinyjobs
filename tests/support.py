@@ -568,7 +568,7 @@ class LoopBoundAppCases:
 
     def test_a_loop_that_cannot_connect_stops_the_worker_with_its_error(self):
         homes = []
-        lane = self.app.lane
+        lane = self.app._lane
 
         async def refuse() -> None:
             raise RuntimeError("no connection for this loop")
@@ -580,7 +580,7 @@ class LoopBoundAppCases:
             homes.append(home)
             return home
 
-        self.app.lane = failing_after_the_first
+        self.app._lane = failing_after_the_first
         worker = self.app.worker(concurrency=2, loops=2, scheduler=False, handle_signals=False)
         with self.assertLogs("tinyjobs.worker", "ERROR"):
             with self.assertRaisesRegex(RuntimeError, "no connection for this loop"):
@@ -646,7 +646,7 @@ class LoopBoundAppCases:
         self.assertEqual(self.app.counts(), {"success": 2})
 
     def test_a_stop_reaches_a_worker_still_connecting(self):
-        lane = self.app.lane
+        lane = self.app._lane
 
         def slow_to_connect():
             home = lane()
@@ -659,7 +659,7 @@ class LoopBoundAppCases:
             home.ready = slowly
             return home
 
-        self.app.lane = slow_to_connect
+        self.app._lane = slow_to_connect
         worker = self.app.worker(concurrency=2, scheduler=False, handle_signals=False)
         stopper = threading.Timer(0.5, worker.stop)
         stopper.start()
@@ -672,7 +672,7 @@ class LoopBoundAppCases:
     def test_closing_the_app_while_a_worker_connects_stops_it(self):
         from tinyjobs.exceptions import AppClosedError
 
-        lane = self.app.lane
+        lane = self.app._lane
         connecting = threading.Event()
 
         def slow_to_connect():
@@ -691,7 +691,7 @@ class LoopBoundAppCases:
             connecting.wait(10)
             self.app.close()
 
-        self.app.lane = slow_to_connect
+        self.app._lane = slow_to_connect
         worker = self.app.worker(concurrency=2, scheduler=False, handle_signals=False)
         closer = threading.Thread(target=close_while_connecting, daemon=True)
         closer.start()
@@ -703,7 +703,7 @@ class LoopBoundAppCases:
         self.assertTrue(worker.finished)
         self.assertIsNone(worker._loop)
         stopper = threading.Timer(0.2, worker.stop)
-        self.app.lane = slow_to_connect
+        self.app._lane = slow_to_connect
         stopper.start()
         started = time.monotonic()
         worker.run()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+import threading
 from contextlib import suppress
 from typing import TYPE_CHECKING, Callable
 
@@ -27,6 +28,7 @@ class Lanes:
         self._lanes = lanes
         self._failed = failed
         self._done: list[concurrent.futures.Future] = []
+        self._threads: list[threading.Thread] = []
         self._errors: list[BaseException] = []
         self._stopped = False
 
@@ -40,6 +42,7 @@ class Lanes:
             thread = fresh_thread(self._run, worker, done, name=f"{THREAD_PREFIX}-{index}")
             thread.start()
             self._done.append(done)
+            self._threads.append(thread)
 
     def stop(self) -> None:
         if self._stopped:
@@ -60,6 +63,8 @@ class Lanes:
         self.stop()
         if self._done:
             await asyncio.wait([asyncio.wrap_future(done) for done in self._done])
+        for thread in self._threads:
+            thread.join()
 
     def _run(self, worker: "Worker", done: concurrent.futures.Future) -> None:
         try:

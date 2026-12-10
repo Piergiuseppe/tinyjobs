@@ -348,7 +348,7 @@ class FailureTests(IsolatedTestCase):
         error = ValueError("bad")
         error.type_name = "Other"
         error.remote_traceback = "elsewhere"
-        described = self.app.lifecycle._describe(error)
+        described = self.app._lifecycle._describe(error)
         self.assertEqual(described.type, "ValueError")
         self.assertIn("ValueError: bad", described.traceback)
 
@@ -735,6 +735,8 @@ FORK_SCRIPT = """
 import asyncio
 import os
 import sys
+import threading
+import warnings
 
 from tinyjobs.executors.process import ProcessExecutor
 from tinyjobs.models import JobPayload
@@ -748,13 +750,15 @@ async def run(executor: ProcessExecutor) -> int:
 if __name__ == "__main__":
     executor = ProcessExecutor(1)
     first = asyncio.run(run(executor))
+    warnings.filterwarnings("ignore", "This process .* is multi-threaded", DeprecationWarning)
+    threads = threading.active_count()
     forked = os.fork()
     if forked == 0:
         sys.exit(0)
     _, status = os.waitpid(forked, 0)
     second = asyncio.run(run(executor))
     executor.shutdown()
-    print(status, "same" if first == second else "replaced", flush=True)
+    print(status, "same" if first == second else "replaced", threads, flush=True)
 """
 
 
@@ -856,5 +860,5 @@ class ScriptTests(unittest.TestCase):
     def test_a_fork_of_the_worker_leaves_the_job_processes_alone(self):
         completed = run_script(FORK_SCRIPT, timeout=60)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.split(), ["0", "same"])
+        self.assertEqual(completed.stdout.split(), ["0", "same", "1"])
         self.assertEqual(completed.stderr, "")

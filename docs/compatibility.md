@@ -11,15 +11,17 @@ Public, and treated with the care described below:
   pages tell you to import from `tinyjobs.testing`, `tinyjobs.dashboard`,
   `tinyjobs.contrib.django`, `tinyjobs.logs` and `tinyjobs.metrics`;
 - the options of `@app.task`, `with_options` and `TinyJobs(...)` that these pages show;
+- on a `TinyJobs` app, every name without a leading underscore, [listed below](#the-app);
 - the `tinyjobs` commands and their flags, and their exit statuses where a page states them;
 - the Prometheus metric names and labels, and the fields of the JSON log lines;
 - the URL schemes, the store options tinyjobs defines itself, and the Django settings keys.
 
 Not public, even where nothing hides it:
 
-- any module, class, method or attribute these pages do not show. Much of the package has no
-  leading underscore yet, and `TinyJobs` carries methods the worker and the integrations use
-  between themselves; an import that works is not a promise;
+- any module, class, method or attribute these pages do not show. Many modules of the package
+  have no leading underscore, and an import that works is not a promise. On a `TinyJobs` app
+  the line is in the code from 0.23: what the worker and the integrations use between themselves
+  starts with an underscore;
 - the tables, columns and keys of a store. Read them for a one-off question, as
   [How it works](how-it-works.md) shows, and expect a release to change them through its own
   migration;
@@ -71,6 +73,33 @@ tinyjobs runs on the Python versions its package metadata lists, 3.12 and newer 
 support for a Python version ends in a minor release, after that version has reached its own end
 of life.
 
+## The app
+
+These are the names of a `TinyJobs` app, and the whole of its public surface. A method that
+starts with `a` is the `async` twin of the one before it.
+
+| | |
+| --- | --- |
+| Declaring | `task`, `on_job_start`, `on_job_success`, `on_job_failure`, `codec` |
+| Sending | `send`, `asend`, `enqueue_in`, `aenqueue_in` |
+| Looking | `get`, `aget`, `jobs`, `ajobs`, `counts`, `acounts`, `stats`, `astats`, `executions`, `aexecutions`, `steps`, `asteps`, `decode`, `check`, `acheck` |
+| Acting on a job | `cancel`, `acancel`, `retry`, `aretry`, `purge`, `apurge` |
+| Schedules | `schedules`, `aschedules`, `pause_schedule`, `apause_schedule`, `resume_schedule`, `aresume_schedule`, `run_schedule`, `arun_schedule` |
+| Running | `worker`, `scheduler`, `drain`, `adrain`, `serve`, `lifespan`, `run_sync` |
+| Opening and closing | `start`, `ready`, `close`, `aclose`, and the app as a `with` or `async with` block |
+| What it was built with | `url`, `clock`, `eager`, `retention`, `registry`, `metrics`, `backend` |
+
+`backend` is the store behind the app, and what it offers is the provisional protocol above.
+
+Until 0.23 the app also showed 22 names its own worker and integrations used: `attach`,
+`detach`, `bind`, `host`, `unhost`, `lane`, `settle`, `send_settled`, `ensure_connected`,
+`reopen`, `forget_inherited_connection`, `close_by`, `close_after`, `loop_bound`,
+`process_setup`, `serialization`, `dispatch`, `lifecycle`, `execution`, `stepping`,
+`scheduling` and `health`. They were never public. In 0.23 reading one on an app still
+answers, with a `DeprecationWarning` that names where it went, and in 0.24 they are gone. A
+value assigned to an old name, a patch on it or an override in a subclass is not what the
+package calls any more.
+
 ## Before 1.0
 
 1.0 is a promise that the public surface above, and the backend protocol with it, stops changing
@@ -78,7 +107,8 @@ in incompatible ways outside a new major version. It will not be made until:
 
 - the backend protocol declares everything the core asks of a store, and a feature release has
   gone by without changing it;
-- what is public is separated in the code from what is not;
+- what is public is separated in the code from what is not. On the app it is, from 0.23; the
+  modules are still told apart by this page alone;
 - a release that changes a store's layout has passed the upgrade check every release runs, with
   the previous minor working beside it on SQLite, Postgres and Redis. The check exists from 0.18
   and has not yet met a change of layout.
