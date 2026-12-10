@@ -87,6 +87,14 @@ class LoopsOptionTests(WorkerTestCase):
 
 
 class GilWarningTests(WorkerTestCase):
+    async def run_until_serving(self, worker) -> None:
+        runner = asyncio.create_task(worker.start())
+        deadline = time.monotonic() + SETTLE_TIMEOUT
+        while not worker._serving and not runner.done() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        worker.stop()
+        await asyncio.wait_for(runner, timeout=10)
+
     async def test_a_free_threaded_build_with_the_gil_back_on_is_reported(self):
         for disabled, enabled, warned in ((1, True, True), (1, False, False), (0, True, False)):
             with self.subTest(disabled=disabled, enabled=enabled):
@@ -94,7 +102,7 @@ class GilWarningTests(WorkerTestCase):
                 with mock.patch("sysconfig.get_config_var", return_value=disabled), mock.patch(
                     "sys._is_gil_enabled", return_value=enabled, create=True
                 ), self.assertLogs("tinyjobs.worker", "INFO") as logs:
-                    await self.run_briefly(worker, 0.1)
+                    await self.run_until_serving(worker)
                 self.assertEqual(any("GIL enabled" in line for line in logs.output), warned)
 
 
