@@ -2153,7 +2153,18 @@ handlers become ones that exit with status 0: they give stdout and stderr half a
 and a second signal during that flush exits at once. So a press that lands after the run, while the
 code after the command, its threads or the exit hooks run, keeps that status (on Linux 6 of 60 such
 presses killed it with status 130), and a process held at exit by a thread, a child process, an
-exit hook or a stalled pipe still stops on the next signal. Once the interpreter finalizes, it puts
+exit hook or a stalled pipe still stops on the next signal. That signal can reach any thread:
+the handlers are Python's, which only the main thread runs, and a main thread waiting for another
+to end is not woken by a signal the kernel gave to someone else. So the process also takes
+Python's wakeup channel, if none is set, and a thread reading it ends the process when the main
+thread has not started to within a tenth of a second; whichever of the two starts, the other
+waits for its flush rather than cutting it short, so a second signal exits at once only while
+the main thread is the one flushing. A child forked after the run has no wakeup channel, which
+asyncio clears in every forked child, so a signal sent to it does not reach its parent, and it
+closes its copies of the channel's sockets. Without the channel, a `SIGTERM` sent to another
+thread left the process running every time, and one sent to the process did 5 times out of 8 on
+a Linux machine with its processors busy. A program that sets a wakeup channel of its own after
+the run, as an event loop does, is back to the main thread alone. Once the interpreter finalizes, it puts
 the default handlers back, as it does for any Python program, and a later run of the command in the
 same process starts again from the defaults. A run that fails
 keeps its failure status. A program that calls `tinyjobs.cli.main()` itself keeps
@@ -3846,6 +3857,8 @@ overview, a job's badge and `jobs show` say what `queued`, `held` and `waiting` 
 **v0.23, the app's own names**
 The 22 names on `TinyJobs` that only the package used start with an underscore, the public ones
 are listed and pinned by a test, and the old names warn for one release. No store changes.
+0.23.1 ends a process that outlived its `tinyjobs worker` on the next stop signal whichever
+thread the kernel hands it to.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After
