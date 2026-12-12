@@ -5,6 +5,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.23.1 - unreleased
+
+### Fixed
+- A process still running after its `tinyjobs worker` had returned, held by a thread or a
+  stalled pipe, ends on the next stop signal whichever thread receives it, unless the program
+  has set a signal wakeup descriptor of its own. It ended only when the signal reached the main
+  thread, which a busy machine does not guarantee.
+
 ## 0.23.0 - 2026-12-10
 
 ### Changed
