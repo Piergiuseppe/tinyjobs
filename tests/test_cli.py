@@ -924,6 +924,40 @@ class ScheduleCommandTests(FixtureApp, unittest.TestCase):
         )
         self.assert_one_signal_ends(worker, worker.stdout)
 
+    def test_a_stop_signal_given_to_another_thread_ends_a_process_stalled_on_its_stdout(self):
+        worker = self.stalled(
+            "import os, signal, sys, threading, time\n"
+            "from tinyjobs import TinyJobs\n"
+            "from tinyjobs.cli import run\n"
+            f"app = TinyJobs({f'sqlite:///{self.root / "other.db"}'!r})\n"
+            "def spam():\n"
+            "    while True:\n"
+            "        print('log ' + 'x' * 200, flush=True)\n"
+            "def stop(thread):\n"
+            "    while not os.path.exists('stop'):\n"
+            "        time.sleep(0.05)\n"
+            "    signal.pthread_kill(thread.ident, signal.SIGTERM)\n"
+            "sys.argv = ['tinyjobs', 'worker', '--app', 'entry:app', '--shutdown-timeout', '1', '--no-scheduler']\n"
+            "threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM)).start()\n"
+            "if __name__ == '__main__':\n"
+            "    sys.modules['entry'] = sys.modules['__main__']\n"
+            "    code = run()\n"
+            "    spammer = threading.Thread(target=spam)\n"
+            "    spammer.start()\n"
+            "    threading.Thread(target=stop, args=(spammer,), daemon=True).start()\n"
+            "    sys.exit(code)\n",
+            "stdout",
+        )
+        try:
+            self.wait_for_the_run(worker)
+            (self.root / "stop").touch()
+            self.assertEqual(worker.wait(10), 0)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(10)
+            worker.stdout.close()
+
     def test_one_stop_signal_ends_a_stalled_flush_after_the_wakeup_descriptor_was_reset(self):
         worker = self.stalled(
             "import asyncio, os, signal, sys, threading, time\n"

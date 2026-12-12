@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable, Iterator
 from ..exceptions import ForcedInterrupt
 from ..exiting import STOP_SIGNALS
 from ..exiting import exit_cleanly as _exit_cleanly
+from ..exiting import stops_on_other_threads
 
 
 SIGACTION_BYTES = 512
@@ -164,6 +165,7 @@ class _Nudges:
             return
         if threading.current_thread() is not threading.main_thread():
             return
+        stops_on_other_threads.forget()
         with self._lock:
             for closed in [known for known in self._watched if known.is_closed()]:
                 self.forget(closed)
@@ -400,6 +402,7 @@ class RunInterrupts(_Presses):
                 continue
             if exiting and _owning:
                 signal.signal(number, _exit_cleanly)
+                stops_on_other_threads.watch()
                 continue
             signal.signal(number, handler)
             if raw is not None:
@@ -647,6 +650,7 @@ class ShutdownWatcher:
 def owning_process() -> Iterator[None]:
     global _owning
     if threading.current_thread() is threading.main_thread():
+        stops_on_other_threads.forget()
         for number in STOP_SIGNALS:
             if signal.getsignal(number) is _exit_cleanly:
                 signal.signal(
