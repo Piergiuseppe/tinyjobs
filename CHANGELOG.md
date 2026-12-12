@@ -5,6 +5,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.24.0 - unreleased
+
+### Added
+- Python 3.15 is tested and declared, and the free-threaded tests run on 3.15t.
+
 ## 0.23.1 - 2026-12-12
 
 ### Fixed
