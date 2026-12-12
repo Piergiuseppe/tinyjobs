@@ -16,6 +16,8 @@ Ten hours of steady load on one SQLite file, 897,300 jobs, a `SIGKILL` every twe
 nothing lost. [Measured](https://tinyjobs.readthedocs.io/en/latest/measured/) has the numbers,
 and `tinyjobs verify` reruns the experiment on your own store.
 
+Featured on [Python Bytes #505](https://pythonbytes.fm/episodes/show/505/introducing-diskcache-oxide).
+
 ![The dashboard: queues, health findings and the jobs](docs/assets/dashboard.png)
 
 ```bash
@@ -58,6 +60,9 @@ job.refresh().status                # queued -> running -> success
 ```bash
 tinyjobs worker --app tasks:app --concurrency 8
 ```
+
+That is most of what an application uses: an app, `@app.task`, `enqueue`, the job it returns and
+`tinyjobs worker`. The rest of this page is for the day you need it.
 
 Every worker also fires the cron schedules, once per due time however many workers run.
 [Jobs](https://tinyjobs.readthedocs.io/en/latest/jobs/) covers results, `job.wait()`, jobs after another and the `jobs`
