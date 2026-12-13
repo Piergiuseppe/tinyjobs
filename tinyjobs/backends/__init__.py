@@ -36,13 +36,4 @@ register_builtin("rediss", _redis, loop_bound=True)
 register_builtin("postgres", _postgres, _postgres_options, loop_bound=True)
 register_builtin("postgresql", _postgres, _postgres_options, loop_bound=True)
 
-__all__ = [
-    "Backend",
-    "BaseBackend",
-    "Capabilities",
-    "Limit",
-    "SQLiteBackend",
-    "available_schemes",
-    "load_backend",
-    "register_builtin",
-]
+__all__ = ["Backend", "BaseBackend", "Capabilities"]

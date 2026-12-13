@@ -8,6 +8,8 @@ from typing import Any, Iterable
 from . import __version__
 from .models import Job, Stats
 
+__all__ = ["CONTENT_TYPE"]
+
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
 DURATION_BUCKETS = (

@@ -8,6 +8,8 @@ from typing import Any
 from .exceptions import error_message, error_traceback, error_type
 from .models import Job
 
+__all__ = ["JSONFormatter", "TextFormatter"]
+
 RECORD_ATTRIBUTES = frozenset(
     vars(logging.LogRecord("", 0, "", 0, "", (), None))
 ) | {"message", "asctime", "taskName"}
