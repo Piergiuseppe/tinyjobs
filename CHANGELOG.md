@@ -20,8 +20,13 @@ versions are the `SCHEMA_VERSION` of each backend.
   test fails when the package reads a member of a store that the protocol does not declare.
 - `tests/ram_backend.py` is the template for a third-party store, on its own and importing only
   public names.
+- `benchmarks/celery` holds the script behind the comparison with Celery, with the commands to
+  run it, and the figures on the documentation are the ones it gave.
 
 ### Changed
+- The source archive on PyPI holds the package, the README and the licence, and no longer the
+  tests, the documentation and the rest of the repository, which are on GitHub. The wheel, which
+  is what `pip install` takes, is unchanged.
 - `tinyjobs.backends.__all__` holds the three names of the backend protocol, `BaseBackend`,
   `Backend` and `Capabilities`. `Limit`, `SQLiteBackend`, `available_schemes`, `load_backend`
   and `register_builtin` are still there for the package and were never documented; only

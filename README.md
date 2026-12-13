@@ -179,8 +179,9 @@ is checked and how the harness runs.
 Celery, Dramatiq, RQ and arq need a broker before the first job runs; tinyjobs runs on a SQLite
 file and moves to Postgres or Redis by changing a URL. Huey is the closest relative, also on SQLite:
 tinyjobs adds native `async def` tasks, the worker inside FastAPI's lifespan and leader-free cron on
-every backend. On the same Redis, three tinyjobs workers drained 7,260 no-op jobs a second where
-Celery's prefork pool did 800; Celery keeps the canvas and RabbitMQ.
+every backend. On the same Redis, three tinyjobs workers drained 6,600 no-op jobs a second where
+Celery's prefork pool did 1,000, with [the script](https://github.com/Piergiuseppe/tinyjobs/tree/main/benchmarks/celery) in the repository; Celery
+keeps the canvas and RabbitMQ.
 [How it compares](https://tinyjobs.readthedocs.io/en/latest/how-it-compares/) goes project by
 project.
 

@@ -54,3 +54,6 @@ path = "tinyjobs/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["tinyjobs"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/tinyjobs", "/README.md", "/LICENSE"]
