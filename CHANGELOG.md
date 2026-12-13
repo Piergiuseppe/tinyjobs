@@ -40,6 +40,15 @@ versions are the `SCHEMA_VERSION` of each backend.
   - the contract test of `audit` no longer needs a finding: it checks that what `audit` returns
     are `Finding`s.
 
+### Removed
+- The 22 names on a `TinyJobs` app that only the package used, which 0.23 moved behind an
+  underscore and kept answering with a `DeprecationWarning`: `attach`, `detach`, `bind`, `host`,
+  `unhost`, `lane`, `settle`, `send_settled`, `ensure_connected`, `reopen`,
+  `forget_inherited_connection`, `close_by`, `close_after`, `loop_bound`, `process_setup`,
+  `serialization`, `dispatch`, `lifecycle`, `execution`, `stepping`, `scheduling` and `health`.
+  Reading one raises `AttributeError`. They were never public; the names of an app that are, are
+  on the compatibility page.
+
 ## 0.23.2 - 2026-12-13
 
 ### Added

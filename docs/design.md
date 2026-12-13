@@ -3145,13 +3145,13 @@ package using its own internals, and the alternative, a second object holding th
 moved every one of those calls for the same effect. The six services, which the app used to keep
 in six fields set and cleared together, are one frozen `_Services` value that is there or not.
 
-The old names answer for one more release through `__getattr__`, which runs only for a name
-read on an app that it does not have, warns, and hands over the private one. A name that is not
-one of the 22 goes back to the ordinary lookup, so an error raised inside a property is still
-that error. Assigning to an old name or patching it is not carried over: they were never public,
-and the changelog says so rather than a second and third hook pretending otherwise. It is hidden from type checkers, since
-a class with `__getattr__` has every attribute as far as they can tell, and the app's own typos
-would stop being errors. The modules are not renamed: there are forty of them, the page already
+The old names answered for one more release, 0.23, and are gone in 0.24. They answered through
+`__getattr__`, which ran only for a name read on an app that it did not have, warned, and handed
+over the private one; a name that was not one of the 22 went back to the ordinary lookup, so an
+error raised inside a property was still that error. It was hidden from type checkers, since a
+class with `__getattr__` has every attribute as far as they can tell. Assigning to an old name
+or patching it was never carried over. With the hook removed, a name the app does not have is an
+`AttributeError` again, for a person and for a type checker alike. The modules are not renamed: there are forty of them, the page already
 says which are public, and nobody holds a module in their hand the way they hold the app.
 
 From 0.24 the modules have their line in the code too, without a rename. Eight modules are
@@ -3890,6 +3890,9 @@ are listed and pinned by a test, and the old names warn for one release. No stor
 0.23.1 ends a process that outlived its `tinyjobs worker` on the next stop signal whichever
 thread the kernel hands it to.
 0.23.2 declares and tests Python 3.15.
+
+**v0.24, the old names go**
+The 22 names that warned in 0.23 are removed from `TinyJobs`. No store changes.
 
 **v0.24, the public modules**
 The eight modules to import from declare their names in `__all__`, and a test holds them, the
