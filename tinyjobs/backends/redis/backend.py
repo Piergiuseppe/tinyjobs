@@ -102,6 +102,7 @@ class RedisBackend(BaseBackend):
         limits=True,
         after=True,
         steps=True,
+        claim_by_id=True,
     )
 
     def __init__(

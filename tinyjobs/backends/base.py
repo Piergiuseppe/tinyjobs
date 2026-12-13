@@ -7,7 +7,7 @@ from typing import Collection, Mapping, Protocol, Sequence, runtime_checkable
 
 from ..limits import Limit
 from ..exceptions import UnsupportedCapabilityError
-from ..models import Execution, ExecutionError, Job, Page, ScheduleState, Stats, Step
+from ..models import Execution, ExecutionError, Finding, Job, Page, ScheduleState, Stats, Step
 from ..retention import RetentionPolicy
 from ..status import ExecutionStatus, JobStatus
 
@@ -33,15 +33,24 @@ class Capabilities:
     limits: bool = False
     after: bool = False
     steps: bool = False
+    claim_by_id: bool = False
+    wakes_workers: bool = False
 
 
 @runtime_checkable
 class Backend(Protocol):
     capabilities: Capabilities
+    transient_errors: tuple[type[BaseException], ...]
 
     async def setup(self) -> None: ...
 
     async def close(self) -> None: ...
+
+    async def follow_clock(self) -> None: ...
+
+    def reserve(self, owner: object, jobs: int) -> int: ...
+
+    async def spare(self) -> None: ...
 
     async def enqueue(self, job: Job) -> Job: ...
 
@@ -56,6 +65,14 @@ class Backend(Protocol):
         lease_seconds: float,
         limits: Mapping[str, Limit] | None = None,
     ) -> list[Job]: ...
+
+    async def claim_job(
+        self, job_id: str, *, worker_id: str, lease_seconds: float
+    ) -> Job | None: ...
+
+    async def wait_for_jobs(
+        self, *, worker_id: str, queues: Sequence[str], timeout: float
+    ) -> None: ...
 
     async def heartbeat(
         self,
@@ -119,6 +136,8 @@ class Backend(Protocol):
 
     async def stats(self, now: float) -> Stats: ...
 
+    async def audit(self) -> list[Finding]: ...
+
     async def purge(
         self, policy: RetentionPolicy, now: float
     ) -> int | None: ...
@@ -143,6 +162,7 @@ class Backend(Protocol):
 
 class BaseBackend(ABC):
     capabilities: Capabilities = Capabilities()
+    transient_errors: tuple[type[BaseException], ...] = ()
 
     async def setup(self) -> None:
         return None
@@ -153,11 +173,95 @@ class BaseBackend(ABC):
     async def follow_clock(self) -> None:
         return None
 
+    def reserve(self, owner: object, jobs: int) -> int:
+        return 1
+
+    async def spare(self) -> None:
+        return None
+
     @abstractmethod
     async def enqueue(self, job: Job) -> Job: ...
 
     @abstractmethod
     async def delete(self, job_id: str) -> bool: ...
+
+    @abstractmethod
+    async def claim(
+        self,
+        *,
+        worker_id: str,
+        queues: Sequence[str],
+        limit: int,
+        lease_seconds: float,
+        limits: Mapping[str, Limit] | None = None,
+    ) -> list[Job]: ...
+
+    @abstractmethod
+    async def heartbeat(
+        self,
+        job_ids: Sequence[str],
+        lease_seconds: float,
+        worker_id: str | None = None,
+    ) -> Collection[str] | None: ...
+
+    @abstractmethod
+    async def complete(self, job: Job, result: bytes | None) -> bool: ...
+
+    @abstractmethod
+    async def fail(
+        self,
+        job: Job,
+        error: ExecutionError,
+        retry_at: float | None,
+        execution_status: ExecutionStatus = ExecutionStatus.FAILED,
+    ) -> bool: ...
+
+    @abstractmethod
+    async def release(self, job: Job, delay: float = 0.0) -> bool: ...
+
+    @abstractmethod
+    async def cancel(self, job_id: str) -> bool: ...
+
+    @abstractmethod
+    async def requeue(self, job_id: str) -> bool: ...
+
+    @abstractmethod
+    async def get(self, job_id: str) -> Job | None: ...
+
+    @abstractmethod
+    async def list(
+        self,
+        *,
+        status: JobStatus | None = None,
+        queue: str | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+    ) -> Page: ...
+
+    @abstractmethod
+    async def executions(self, job_id: str) -> list[Execution]: ...
+
+    @abstractmethod
+    async def reap_expired(self) -> int: ...
+
+    @abstractmethod
+    async def counts_by_status(self) -> dict[str, int]: ...
+
+    @abstractmethod
+    async def stats(self, now: float) -> Stats: ...
+
+    async def claim_job(
+        self, job_id: str, *, worker_id: str, lease_seconds: float
+    ) -> Job | None:
+        return None
+
+    async def wait_for_jobs(
+        self, *, worker_id: str, queues: Sequence[str], timeout: float
+    ) -> None:
+        await asyncio.sleep(timeout)
+
+    async def audit(self) -> list[Finding]:
+        return []
 
     async def enqueue_many(self, jobs: Sequence[Job]) -> list[Job]:
         return [await self.enqueue(job) for job in jobs]

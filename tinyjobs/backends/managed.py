@@ -45,7 +45,7 @@ class ManagedBackend:
         self._closing = False
         self._gate = tracked_lock()
         self.capabilities = backend.capabilities
-        self._knows_holders = _accepts(getattr(backend, "heartbeat", None), "worker_id")
+        self.transient_errors = tuple(getattr(backend, "transient_errors", ()))
 
     @property
     def alive(self) -> bool:
@@ -102,11 +102,16 @@ class ManagedBackend:
     async def claim_job(
         self, job_id: str, *, worker_id: str, lease_seconds: float
     ) -> Job | None:
-        method = getattr(self._inner, "claim_job", None)
-        if method is None:
+        if not self.claims_by_id:
             return None
         jobs = await self._claimed(
-            partial(_listed, method, job_id, worker_id=worker_id, lease_seconds=lease_seconds)
+            partial(
+                _listed,
+                self._inner.claim_job,
+                job_id,
+                worker_id=worker_id,
+                lease_seconds=lease_seconds,
+            )
         )
         return jobs[0] if jobs else None
 
@@ -230,12 +235,9 @@ class ManagedBackend:
         lease_seconds: float,
         worker_id: str | None = None,
     ) -> Collection[str] | None:
-        if worker_id is not None and self._knows_holders:
-            return await self._forward(
-                self._inner.heartbeat, job_ids, lease_seconds, worker_id=worker_id
-            )
-        await self._forward(self._inner.heartbeat, job_ids, lease_seconds)
-        return None
+        return await self._forward(
+            self._inner.heartbeat, job_ids, lease_seconds, worker_id=worker_id
+        )
 
     async def complete(self, job: Job, result: bytes | None) -> bool:
         return await self._forward(self._inner.complete, job, result)
@@ -281,11 +283,11 @@ class ManagedBackend:
 
     @property
     def claims_by_id(self) -> bool:
-        return hasattr(self._inner, "claim_job")
+        return self.capabilities.claim_by_id
 
     @property
     def wakes_workers(self) -> bool:
-        return hasattr(self._inner, "wait_for_jobs")
+        return self.capabilities.wakes_workers
 
     async def wait_for_jobs(
         self, *, worker_id: str, queues: Sequence[str], timeout: float
@@ -417,15 +419,3 @@ async def _listed(method: Any, *arguments: Any, **options: Any) -> list[Job]:
     job = await method(*arguments, **options)
     return [] if job is None else [job]
 
-
-def _accepts(method: Any, name: str) -> bool:
-    try:
-        parameters = inspect.signature(method).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    return any(
-        parameter.name == name
-        and parameter.kind
-        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-        for parameter in parameters
-    )

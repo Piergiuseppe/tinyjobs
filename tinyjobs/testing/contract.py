@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
 import unittest
 from dataclasses import replace
@@ -12,7 +11,7 @@ from ..exceptions import JobNotFoundError
 from ..following import PARENT_ENDED_MESSAGE
 from ..ids import new_job_id
 from ..limits import Limit
-from ..models import NEVER, ExecutionError, Job, Page, ScheduleState, Step
+from ..models import NEVER, ExecutionError, Finding, Job, Page, ScheduleState, Step
 from ..retention import KEEP_EVERYTHING, RetentionPolicy
 from ..status import ExecutionStatus, JobStatus
 
@@ -76,7 +75,7 @@ class BackendContract:
             raise unittest.SkipTest(f"the backend does not declare {capability}")
 
     def claims_by_id(self) -> bool:
-        return hasattr(self.backend, "claim_job")
+        return self.backend.capabilities.claim_by_id
 
     def requires_claim_by_id(self) -> None:
         if not self.claims_by_id():
@@ -906,13 +905,8 @@ class BackendContract:
         self.assertEqual([job.id for job in stored], [running.id])
 
     async def test_an_audit_answers_with_findings(self):
-        audit = getattr(self.backend, "audit", None)
-        if audit is None:
-            raise unittest.SkipTest("the backend audits nothing")
-        findings = audit()
-        if inspect.isawaitable(findings):
-            findings = await findings
-        self.assertTrue(findings)
+        findings = await self.backend.audit()
+        self.assertEqual([type(finding) for finding in findings], [Finding] * len(findings))
         for finding in findings:
             self.assertIsInstance(finding.ok, bool)
             self.assertIsInstance(finding.message, str)

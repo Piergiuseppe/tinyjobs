@@ -12,12 +12,33 @@ versions are the `SCHEMA_VERSION` of each backend.
   `tinyjobs.contrib.django.exceptions` have an `__all__`, the compatibility page lists the eight
   modules to import from with their names, and a test keeps the page, the modules and the
   names the documentation shows in step.
+- The backend protocol declares everything the package reads on a third-party store; the three
+  names behind `tx=` stay with the built-in ones. `Backend` and
+  `BaseBackend` gain `claim_job`, `audit`, `wait_for_jobs`, `reserve`, `spare`, `follow_clock`
+  and `transient_errors`, which the package used to look up by name, each with a default in
+  `BaseBackend` that does nothing; and `Capabilities` gains `claim_by_id` and `wakes_workers`. A
+  test fails when the package reads a member of a store that the protocol does not declare.
+- `tests/ram_backend.py` is the template for a third-party store, on its own and importing only
+  public names.
 
 ### Changed
 - `tinyjobs.backends.__all__` holds the three names of the backend protocol, `BaseBackend`,
   `Backend` and `Capabilities`. `Limit`, `SQLiteBackend`, `available_schemes`, `load_backend`
   and `register_builtin` are still there for the package and were never documented; only
   `from tinyjobs.backends import *` stops bringing them. `Limit` is `tinyjobs.Limit`.
+- For a third-party store, which the three built-in ones already satisfy:
+  - a store that implements `claim_job` declares `claim_by_id=True` in its capabilities, and one
+    that implements `wait_for_jobs` declares `wakes_workers=True`. They used to be found by the
+    method being there; without the capability the method is not called;
+  - `heartbeat` is always called with `worker_id=`. A `heartbeat(job_ids, lease_seconds)` without
+    it, which the package used to detect and call without, now raises `TypeError`;
+  - the fifteen methods `BaseBackend` leaves to write are all abstract, where only `enqueue` and
+    `delete` were: a subclass that misses one raises `TypeError` when it is built, not
+    `AttributeError` when the method is first called;
+  - a store that implements `Backend` without subclassing `BaseBackend` has seven more members
+    to define before a type checker or `isinstance` takes it for one;
+  - the contract test of `audit` no longer needs a finding: it checks that what `audit` returns
+    are `Finding`s.
 
 ## 0.23.2 - 2026-12-13
 

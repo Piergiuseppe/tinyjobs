@@ -679,10 +679,14 @@ see [Public API](#public-api) for why.
 ```python
 class Backend(Protocol):
     capabilities: Capabilities
+    transient_errors: tuple[type[BaseException], ...]   # an outage, not a failure
 
     # --- lifecycle -------------------------------------------------------
     async def setup(self) -> None: ...        # create schema, run migrations
     async def close(self) -> None: ...
+    async def follow_clock(self) -> None: ...
+    def reserve(self, owner: object, jobs: int) -> int: ...
+    async def spare(self) -> None: ...
 
     # --- producer side ---------------------------------------------------
     async def enqueue(self, job: Job) -> Job: ...
@@ -692,6 +696,10 @@ class Backend(Protocol):
     async def claim(self, *, worker_id: str, queues: Sequence[str],
                     limit: int, lease_seconds: float,
                     limits: Mapping[str, Limit] | None = None) -> list[Job]: ...
+    async def claim_job(self, job_id: str, *, worker_id: str,
+                        lease_seconds: float) -> Job | None: ...
+    async def wait_for_jobs(self, *, worker_id: str, queues: Sequence[str],
+                            timeout: float) -> None: ...
     async def heartbeat(
         self, job_ids: Sequence[str], lease_seconds: float, worker_id: str | None = None
     ) -> Collection[str] | None: ...             # the ids whose lease it renewed
@@ -719,6 +727,7 @@ class Backend(Protocol):
     async def enqueue_stepped(self, job: Job, steps: Sequence[Step]) -> Job: ...
     async def counts_by_status(self) -> dict[str, int]: ...
     async def stats(self, now: float) -> Stats: ...
+    async def audit(self) -> list[Finding]: ...
 
     # --- schedules --------------------------------------------------------
     async def schedules(self) -> list[ScheduleState]: ...
@@ -735,9 +744,9 @@ class Backend(Protocol):
 
 `BaseBackend` gives defaults for `setup`, `close`, `enqueue_many`, `hand_back`, `release_many`,
 `release_held`, `purge`, `expire_results` and the three schedule methods, so a store writes the
-other fourteen. It also defines `follow_clock`, which a store that reads its own server's time
-overrides. Beside the protocol the core looks for a few names a store may leave out, and does
-without them:
+other fifteen, which are abstract from 0.24. It also defines `follow_clock`, which a store that
+reads its own server's time overrides. The protocol has a few more members a store may leave
+alone, and the core does without them:
 
 - `claim_job(job_id, *, worker_id, lease_seconds)`, which lets an eager call run the one job it
   sent;
@@ -747,14 +756,24 @@ without them:
 - `reserve`, which tells a pooled store how many jobs a worker runs and returns, as a whole number
   of at least 1, how many rounds of hand-backs the worker should allow for when it stops, and
   `spare`, which has the store size its pool to what was reserved;
-- `audit()`, which answers `tinyjobs check`;
-- `refuse_held_transaction`, with which SQLite refuses a write made while the caller holds a
-  transaction on the same file;
-- for a store that declares `transactional_enqueue`, `enqueue_in(tx, jobs)` and
-  `aenqueue_in(tx, jobs)`.
+- `audit()`, which answers `tinyjobs check`.
 
-These are found by name, not declared, and they are the part of this seam most likely to change
-before 1.0 (see [Compatibility](compatibility.md)).
+Until 0.24 these were declared nowhere, and two of them were detected by the
+method being there. That is a protocol only its author can read, so `Backend` now declares each
+one and `BaseBackend` answers for it with a default that does nothing. Since a default is always
+there, being there can no longer mean "this store does it": a store says so in its capabilities,
+`claim_by_id` and `wakes_workers`. The signature of `heartbeat` is no longer inspected either: it
+is called with `worker_id=`, as the protocol says. A test reads the package's own source for
+every member it asks of a store and fails on one the protocol does not declare. The package
+still reads the optional ones with a fallback, so a store that implements `Backend` without
+subclassing `BaseBackend` and leaves one out keeps working.
+
+Three names stay outside the protocol, and the same test lists them: `refuse_held_transaction`,
+with which SQLite refuses a write made while the caller holds a transaction on the same file, and
+`enqueue_in(tx, jobs)` and `aenqueue_in(tx, jobs)` behind `tx=`. Enqueueing inside the caller's
+transaction needs the store to share a connection with the application, and the checks on a
+store's options and the fork hooks are registered by scheme inside the package. Opening them to
+a third-party store is a design of its own, and nothing has asked for it.
 
 `enqueue_many` earns its place as a distinct method rather than a loop in the core, because **the
 transaction boundary is the optimization**. A thousand separate `enqueue` calls on SQLite means a
@@ -845,6 +864,8 @@ class Capabilities:
     limits: bool = False
     after: bool = False
     steps: bool = False
+    claim_by_id: bool = False
+    wakes_workers: bool = False
 ```
 
 A store names only what differs from the defaults, so a capability added later leaves it as it was.
@@ -3873,6 +3894,11 @@ thread the kernel hands it to.
 **v0.24, the public modules**
 The eight modules to import from declare their names in `__all__`, and a test holds them, the
 compatibility page and the imports the pages show to one another. No store changes.
+
+**v0.24, the declared protocol**
+`Backend` declares every member the package reads on a store, the optional ones have defaults in
+`BaseBackend` and two capabilities replace detection by name, and a test holds the package to it.
+No store changes.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After
