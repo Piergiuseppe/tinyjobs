@@ -369,6 +369,8 @@ class PostgresBackend(BaseBackend):
         limits=True,
         after=True,
         steps=True,
+        claim_by_id=True,
+        wakes_workers=True,
     )
 
     def __init__(

@@ -19,7 +19,7 @@ from tinyjobs.exceptions import (
     EventLoopStoppedError,
 )
 from tinyjobs.runtime import LoopRunner, run_on, submit
-from tests.test_async_backend import RamBackend
+from tests.ram_backend import RamBackend
 
 SETTLE_TIMEOUT = 10.0
 

@@ -31,8 +31,10 @@ Provisional:
 
 - the [backend protocol](other-backends.md), which is `BaseBackend`, `Backend` and `Capabilities`
   in `tinyjobs.backends`, and its contract tests in `tinyjobs.testing`. Every release that added a
-  feature a store must carry has changed them, and some of what the core asks of a store is found
-  by name and not yet declared. A third-party store should pin the minor release it was tested on.
+  feature a store must carry has changed them. From 0.24 `Backend` declares every member the
+  package reads on a store, except the three behind `tx=` that only the built-in stores have,
+  and a test fails when the package reads one it does not declare. A
+  third-party store should pin the minor release it was tested on.
   `Job`, `Page`, `Stats`, `QueueStats`, `Execution` and `Finding` are public for the code that
   reads them; the fields a store has to fill in are part of this protocol and may grow with it.
 
@@ -125,8 +127,8 @@ these pages show against them.
 1.0 is a promise that the public surface above, and the backend protocol with it, stops changing
 in incompatible ways outside a new major version. It will not be made until:
 
-- the backend protocol declares everything the core asks of a store, and a feature release has
-  gone by without changing it;
+- the backend protocol declares everything the core asks of a store, which it does from 0.24 for
+  all but the three names behind `tx=`, and a feature release has gone by without changing it;
 - what is public is separated in the code from what is not. On the app it is from 0.23, and
   for the modules from 0.24;
 - a release that changes a store's layout has passed the upgrade check every release runs, with
