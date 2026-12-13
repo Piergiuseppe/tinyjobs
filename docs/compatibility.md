@@ -7,9 +7,8 @@ says what a release may change, how you find out, and what has to be true before
 
 Public, and treated with the care described below:
 
-- every name in `tinyjobs.__all__`, whether or not a page here shows it, and the names these
-  pages tell you to import from `tinyjobs.testing`, `tinyjobs.dashboard`,
-  `tinyjobs.contrib.django`, `tinyjobs.logs` and `tinyjobs.metrics`;
+- every name in `tinyjobs.__all__`, whether or not a page here shows it, and the names the
+  other public modules export, [listed below](#the-modules);
 - the options of `@app.task`, `with_options` and `TinyJobs(...)` that these pages show;
 - on a `TinyJobs` app, every name without a leading underscore, [listed below](#the-app);
 - the `tinyjobs` commands and their flags, and their exit statuses where a page states them;
@@ -19,9 +18,10 @@ Public, and treated with the care described below:
 Not public, even where nothing hides it:
 
 - any module, class, method or attribute these pages do not show. Many modules of the package
-  have no leading underscore, and an import that works is not a promise. On a `TinyJobs` app
-  the line is in the code from 0.23: what the worker and the integrations use between themselves
-  starts with an underscore;
+  have no leading underscore, and an import that works is not a promise: the public modules
+  are the ones [listed below](#the-modules), and a name is public when its module's `__all__`
+  has it. On a `TinyJobs` app the line is in the code from 0.23: what the worker and the
+  integrations use between themselves starts with an underscore;
 - the tables, columns and keys of a store. Read them for a one-off question, as
   [How it works](how-it-works.md) shows, and expect a release to change them through its own
   migration;
@@ -100,6 +100,26 @@ answers, with a `DeprecationWarning` that names where it went, and in 0.24 they 
 value assigned to an old name, a patch on it or an override in a subclass is not what the
 package calls any more.
 
+## The modules
+
+These are the modules to import from, and the names each one exports in its `__all__`. Every
+other module of the package is its own business, whatever its name looks like.
+
+| | |
+| --- | --- |
+| `tinyjobs` | everything in its `__all__`: the app, the task, the models, the exceptions |
+| `tinyjobs.testing` | `BackendContract` |
+| `tinyjobs.dashboard` | `Dashboard`, `asgi`, `wsgi` |
+| `tinyjobs.logs` | `JSONFormatter`, `TextFormatter` |
+| `tinyjobs.metrics` | `CONTENT_TYPE` |
+| `tinyjobs.backends` | `BaseBackend`, `Backend`, `Capabilities` |
+| `tinyjobs.contrib.django` | `TinyJobsBackend`, `Task`, `task` |
+| `tinyjobs.contrib.django.exceptions` | `JobCancelled`, `WorkerLost` |
+
+The three in `tinyjobs.backends` are the provisional protocol. A test holds this table and each
+module's `__all__` to one another, and checks every import and every `tinyjobs.module.Name`
+these pages show against them.
+
 ## Before 1.0
 
 1.0 is a promise that the public surface above, and the backend protocol with it, stops changing
@@ -107,8 +127,8 @@ in incompatible ways outside a new major version. It will not be made until:
 
 - the backend protocol declares everything the core asks of a store, and a feature release has
   gone by without changing it;
-- what is public is separated in the code from what is not. On the app it is, from 0.23; the
-  modules are still told apart by this page alone;
+- what is public is separated in the code from what is not. On the app it is from 0.23, and
+  for the modules from 0.24;
 - a release that changes a store's layout has passed the upgrade check every release runs, with
   the previous minor working beside it on SQLite, Postgres and Redis. The check exists from 0.18
   and has not yet met a change of layout.

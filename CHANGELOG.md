@@ -5,6 +5,20 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
+## 0.24.0 - unreleased
+
+### Added
+- The public modules are declared in the code: `tinyjobs.logs`, `tinyjobs.metrics` and
+  `tinyjobs.contrib.django.exceptions` have an `__all__`, the compatibility page lists the eight
+  modules to import from with their names, and a test keeps the page, the modules and the
+  names the documentation shows in step.
+
+### Changed
+- `tinyjobs.backends.__all__` holds the three names of the backend protocol, `BaseBackend`,
+  `Backend` and `Capabilities`. `Limit`, `SQLiteBackend`, `available_schemes`, `load_backend`
+  and `register_builtin` are still there for the package and were never documented; only
+  `from tinyjobs.backends import *` stops bringing them. `Limit` is `tinyjobs.Limit`.
+
 ## 0.23.2 - 2026-12-13
 
 ### Added

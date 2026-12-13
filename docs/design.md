@@ -3133,6 +3133,15 @@ a class with `__getattr__` has every attribute as far as they can tell, and the 
 would stop being errors. The modules are not renamed: there are forty of them, the page already
 says which are public, and nobody holds a module in their hand the way they hold the app.
 
+From 0.24 the modules have their line in the code too, without a rename. Eight modules are
+public, each one says which names in its `__all__`, and a test compares three things that used
+to drift apart on their own: those lists, the table on the compatibility page, and every
+import and `tinyjobs.module.Name` a page shows. A page that imports from a module outside the
+eight, or names something a public module does not export, fails the suite. What this does not
+do is stop anyone: an import of `tinyjobs.polling` still works and says nothing. Renaming them
+to `_polling` would say it, at the price of a release of doubled paths and every stored dotted
+path to check, for modules that no page has ever shown.
+
 ### Enqueuing
 
 ```python
@@ -3859,6 +3868,11 @@ The 22 names on `TinyJobs` that only the package used start with an underscore, 
 are listed and pinned by a test, and the old names warn for one release. No store changes.
 0.23.1 ends a process that outlived its `tinyjobs worker` on the next stop signal whichever
 thread the kernel hands it to.
+0.23.2 declares and tests Python 3.15.
+
+**v0.24, the public modules**
+The eight modules to import from declare their names in `__all__`, and a test holds them, the
+compatibility page and the imports the pages show to one another. No store changes.
 
 **v1.0, commitment**
 A backend protocol that changes only compatibly, a documented plugin API, full documentation. After
