@@ -134,23 +134,28 @@ ten-core laptop with two Redis instances and two apps, one process running eight
 did, while with the GIL the same threads flattened at 27,000 and 17,000. CPU-bound `def` tasks gain
 the most: on that laptop, a worker of eight slots got through them 3.7 times faster on 3.14t.
 
-The same VPS and the same Redis also ran Celery 5.6, to put these numbers beside something known.
+The same VPS and the same Redis also ran Celery, to put these numbers beside something known.
 Redis is the backend to do that on: it is the fastest of the three, so the libraries, not the
 store, set the pace. Both drained 80,000 jobs on Python 3.12 with three worker processes capped at
 three cores: Celery's default prefork pool, with no result backend and heartbeat, gossip and mingle
-off, against three tinyjobs workers.
+off, against three tinyjobs workers. The script is
+[`benchmarks/celery`](https://github.com/Piergiuseppe/tinyjobs/tree/main/benchmarks/celery) in the
+repository, and these are its two rounds in December 2026, tinyjobs 0.23.2 beside Celery 5.7:
 
 | jobs a second | Celery | tinyjobs |
 | --- | --- | --- |
-| no-op `def`: the library's own cost | 800 | 7,260 |
-| about 1 ms of CPU: the job's cost | 610 | 840 |
+| no-op `def`: the library's own cost | 1,040 and 1,020 | 6,800 and 6,510 |
+| about 1 ms of CPU: the job's cost | 880 and 900 | 2,300 and 2,260 |
 
-Celery's other pools land nearby, 910 with `solo` and 760 with 64 threads, and `acks_late` or a
-prefetch of 32 move it by a few percent: its ceiling is its own consumer process, which takes every
-message apart and hands it to the children while Redis sits at 9%. On 3.14t one tinyjobs process
-with three loops does the work of the three processes, 7,100 and 1,010. So the gap is what each
-library adds to a job: it counts when jobs are many and small, and fades behind jobs that do real
-work. Celery still has the canvas and RabbitMQ that tinyjobs does not.
+The same script with Celery 5.6.3 gave 1,000 and 970, and with tinyjobs 0.8.0 between 5,400 and
+6,100, so neither moved much in between. The first measurement, in November with another script
+that was not kept, had Celery at 800 and tinyjobs at 7,260 on the no-op job; then Celery's other
+pools landed near its prefork one, 910 with `solo` and 760 with 64 threads, and `acks_late` or a
+prefetch of 32 moved it by a few percent. Its ceiling is its own consumer process, which takes
+every message apart and hands it to the children: Redis sat at 9% then. So the gap is what
+each library adds to a job: it counts when jobs are many and small, and narrows behind jobs that
+do real work, from six and a half times to two and a half with a millisecond of CPU in each.
+Celery still has the canvas and RabbitMQ that tinyjobs does not.
 
 [Steps](steps.md) were measured on a ten-core laptop with each store on the same machine, so
 these are the library's own cost with no network in the way. A step that runs writes twice, and

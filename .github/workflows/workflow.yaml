@@ -196,6 +196,18 @@ jobs:
           python -m pip install --upgrade build
           python -m build
 
+      - name: Check the sdist holds the package and nothing else
+        run: |
+          python - <<'CHECK'
+          import glob, sys, tarfile
+          allowed = {"tinyjobs", "README.md", "LICENSE", "pyproject.toml", "PKG-INFO", ".gitignore"}
+          with tarfile.open(glob.glob("dist/*.tar.gz")[0]) as archive:
+              found = {name.split("/")[1] for name in archive.getnames() if "/" in name}
+          if found - allowed:
+              sys.exit(f"the sdist holds more than the package: {sorted(found - allowed)}")
+          print(f"the sdist holds {sorted(found)}")
+          CHECK
+
       - name: Check the wheel installs and reports the version it claims
         run: |
           python -m venv /tmp/check
