@@ -5,7 +5,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/). What a release is allowed to c
 [compatibility page](https://tinyjobs.readthedocs.io/en/latest/compatibility/). Store schema
 versions are the `SCHEMA_VERSION` of each backend.
 
-## 0.24.0 - unreleased
+## 0.24.0 - 2026-12-18
 
 ### Added
 - The public modules are declared in the code: `tinyjobs.logs`, `tinyjobs.metrics` and

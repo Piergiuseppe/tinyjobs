@@ -1,6 +1,6 @@
 # Status
 
-v0.23.2. Working and measured, but young. What's in:
+v0.24.0. Working and measured, but young. What's in:
 
 - task registry, `enqueue`, `app.send`
 - SQLite backend, atomic claim, leases, reaper

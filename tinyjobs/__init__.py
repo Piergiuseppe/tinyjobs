@@ -14,7 +14,7 @@ if sys.version_info < MINIMUM_PYTHON:
         )
     )
 
-__version__ = "0.23.2"
+__version__ = "0.24.0"
 
 from .app import TinyJobs
 from .clock import Clock, FrozenClock
