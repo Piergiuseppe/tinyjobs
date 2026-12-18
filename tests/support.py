@@ -147,6 +147,17 @@ def disarm_alarm(previous) -> None:
     signal.signal(signal.SIGALRM, previous)
 
 
+def held_by_this_thread() -> list[tuple[int, int]]:
+    from tinyjobs.backends.sqlite.connection import FORK_GATE
+
+    here = (threading.get_ident(), os.getpid())
+    return [
+        holder
+        for held, holder in list(FORK_GATE._holders.items())
+        if holder == here and held() is not None
+    ]
+
+
 def repeat_until(deadline: float, action) -> None:
     while time.monotonic() < deadline:
         action()

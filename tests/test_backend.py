@@ -33,7 +33,7 @@ from tinyjobs.status import ExecutionStatus, JobStatus
 from tinyjobs.testing import BackendContract
 from tinyjobs.testing.contract import ERROR, START, make_job
 
-from tests.support import interrupt_repeatedly
+from tests.support import held_by_this_thread, interrupt_repeatedly
 
 
 class SQLiteContractTests(BackendContract, unittest.IsolatedAsyncioTestCase):
@@ -496,7 +496,7 @@ class FreshDatabaseTests(unittest.TestCase):
     def test_a_write_interrupted_on_its_way_out_does_not_swallow_the_next_one(self):
         import sys
 
-        from tinyjobs.backends.sqlite.connection import EXIT_CODE, FORK_GATE
+        from tinyjobs.backends.sqlite.connection import EXIT_CODE
 
         def interrupt_exit(frame, event, arg):
             if event == "call" and frame.f_code is EXIT_CODE:
@@ -522,9 +522,7 @@ class FreshDatabaseTests(unittest.TestCase):
                 with pool.write() as connection:
                     connection.execute("INSERT INTO marks (n) VALUES (2)")
                 self.assertFalse(pool.connection.in_transaction)
-                self.assertEqual(
-                    [ref for ref in FORK_GATE._holders if ref() is not None], []
-                )
+                self.assertEqual(held_by_this_thread(), [])
                 other.execute("BEGIN IMMEDIATE")
                 other.execute("ROLLBACK")
                 marks = other.execute("SELECT n FROM marks").fetchall()
@@ -3793,10 +3791,11 @@ class FreshDatabaseTests(unittest.TestCase):
                     gc.collect()
                     with FORK_GATE.using():
                         pass
-                    if not FORK_GATE._holders or time.monotonic() > deadline:
+                    left = held_by_this_thread()
+                    if not left or time.monotonic() > deadline:
                         break
                     time.sleep(0.05)
-                self.assertEqual(FORK_GATE._holders, {})
+                self.assertEqual(left, [])
                 other = sqlite3.connect(path, timeout=1.0, isolation_level=None)
                 other.execute("BEGIN IMMEDIATE")
                 other.execute("ROLLBACK")
