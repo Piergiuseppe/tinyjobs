@@ -5,7 +5,6 @@ import concurrent.futures
 import sys
 import time
 import weakref
-import warnings
 from contextlib import (
     AbstractAsyncContextManager,
     asynccontextmanager,
@@ -14,7 +13,7 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Coroutine, Sequence, TypeVar
+from typing import Any, AsyncIterator, Callable, Coroutine, Sequence, TypeVar
 
 from .backends.base import Backend
 from .backends.loader import (
@@ -100,35 +99,6 @@ MAX_RESULT_BYTES_MESSAGE = "max_result_bytes must be a whole number of at least 
 WRITING_CALLS = frozenset(
     {"enqueue", "send", "cancel", "retry", "purge", "drain",
      "pause_schedule", "resume_schedule", "run_schedule", "step", "save"}
-)
-
-INTERNAL_NAMES = {
-    "bind": "_bind",
-    "send_settled": "_send_settled",
-    "settle": "_settle_job",
-    "ensure_connected": "_ensure_connected",
-    "reopen": "_reopen",
-    "forget_inherited_connection": "_forget_inherited_connection",
-    "host": "_host",
-    "unhost": "_unhost",
-    "lane": "_lane",
-    "attach": "_attach",
-    "detach": "_detach",
-    "close_by": "_close_by",
-    "close_after": "_close_after",
-    "dispatch": "_dispatch",
-    "lifecycle": "_lifecycle",
-    "execution": "_execution",
-    "stepping": "_stepping",
-    "scheduling": "_scheduling",
-    "health": "_health",
-    "serialization": "_serialization",
-    "process_setup": "_process_setup",
-    "loop_bound": "_loop_bound",
-}
-INTERNAL_NAME_MESSAGE = (
-    "TinyJobs.{name} was never part of the public API and goes away in 0.24; "
-    "it is TinyJobs.{private} until then"
 )
 T = TypeVar("T")
 
@@ -986,19 +956,6 @@ class TinyJobs:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
-
-    if not TYPE_CHECKING:
-
-        def __getattr__(self, name: str) -> Any:
-            private = INTERNAL_NAMES.get(name)
-            if private is None:
-                return object.__getattribute__(self, name)
-            warnings.warn(
-                INTERNAL_NAME_MESSAGE.format(name=name, private=private),
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            return getattr(self, private)
 
 
 def _later(deadline: Deadline | None, other: Deadline) -> Deadline:

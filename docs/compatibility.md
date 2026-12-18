@@ -98,9 +98,8 @@ Until 0.23 the app also showed 22 names its own worker and integrations used: `a
 `reopen`, `forget_inherited_connection`, `close_by`, `close_after`, `loop_bound`,
 `process_setup`, `serialization`, `dispatch`, `lifecycle`, `execution`, `stepping`,
 `scheduling` and `health`. They were never public. In 0.23 reading one on an app still
-answers, with a `DeprecationWarning` that names where it went, and in 0.24 they are gone. A
-value assigned to an old name, a patch on it or an override in a subclass is not what the
-package calls any more.
+answered, with a `DeprecationWarning` that named where it went, and from 0.24 they are gone:
+reading one raises `AttributeError`.
 
 ## The modules
 

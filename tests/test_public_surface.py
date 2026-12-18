@@ -4,35 +4,33 @@ import importlib
 import importlib.util
 import re
 import unittest
-import warnings
 from pathlib import Path
 
 from tinyjobs import TinyJobs
-from tinyjobs.app import INTERNAL_NAMES
 
-MOVED = {
-    "process_setup": "_process_setup",
-    "serialization": "_serialization",
-    "dispatch": "_dispatch",
-    "lifecycle": "_lifecycle",
-    "execution": "_execution",
-    "stepping": "_stepping",
-    "scheduling": "_scheduling",
-    "health": "_health",
-    "loop_bound": "_loop_bound",
-    "bind": "_bind",
-    "send_settled": "_send_settled",
-    "settle": "_settle_job",
-    "ensure_connected": "_ensure_connected",
-    "reopen": "_reopen",
-    "forget_inherited_connection": "_forget_inherited_connection",
-    "host": "_host",
-    "unhost": "_unhost",
-    "lane": "_lane",
-    "attach": "_attach",
-    "detach": "_detach",
-    "close_by": "_close_by",
-    "close_after": "_close_after",
+GONE_IN_0_24 = {
+    "process_setup",
+    "serialization",
+    "dispatch",
+    "lifecycle",
+    "execution",
+    "stepping",
+    "scheduling",
+    "health",
+    "loop_bound",
+    "bind",
+    "send_settled",
+    "settle",
+    "ensure_connected",
+    "reopen",
+    "forget_inherited_connection",
+    "host",
+    "unhost",
+    "lane",
+    "attach",
+    "detach",
+    "close_by",
+    "close_after",
 }
 
 PUBLIC_NAMES = {
@@ -63,58 +61,22 @@ class PublicNamesTests(unittest.TestCase):
 
         self.assertEqual(held, set())
 
-    def test_the_names_that_moved_are_the_22_the_changelog_lists(self):
-        self.assertEqual(INTERNAL_NAMES, MOVED)
-
 
 class InternalNamesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.app = TinyJobs("memory://").start()
         self.addCleanup(self.app.close)
 
-    def test_an_internal_name_warns_and_names_where_it_went(self):
-        with self.assertWarns(DeprecationWarning) as caught:
+    def test_the_22_names_that_warned_in_0_23_are_gone(self):
+        answering = {name for name in GONE_IN_0_24 if hasattr(self.app, name)}
+
+        self.assertEqual(answering, set())
+
+    def test_a_name_that_is_gone_is_an_ordinary_attribute_error(self):
+        with self.assertRaises(AttributeError) as caught:
             self.app.lane
 
-        self.assertEqual(
-            str(caught.warning),
-            "TinyJobs.lane was never part of the public API and goes away in 0.24; "
-            "it is TinyJobs._lane until then",
-        )
-
-    def test_the_warning_points_at_the_line_that_used_the_name(self):
-        with self.assertWarns(DeprecationWarning) as caught:
-            self.app.lane
-
-        self.assertEqual(caught.filename, __file__)
-
-    def test_an_internal_name_still_gives_what_it_gave(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            old = self.app.serialization
-
-        self.assertIs(old, self.app._serialization)
-
-    def test_every_name_that_moved_still_resolves(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            missing = [name for name in MOVED if getattr(self.app, name, self) is self]
-
-        self.assertEqual(missing, [])
-
-    def test_an_error_inside_a_property_is_not_replaced(self):
-        unbuilt = TinyJobs.__new__(TinyJobs)
-
-        with self.assertRaises(AttributeError) as caught:
-            unbuilt.backend
-
-        self.assertEqual(str(caught.exception), "'TinyJobs' object has no attribute '_backend'")
-
-    def test_a_name_the_app_never_had_is_an_attribute_error(self):
-        with self.assertRaises(AttributeError) as caught:
-            self.app.no_such_thing
-
-        self.assertEqual(str(caught.exception), "'TinyJobs' object has no attribute 'no_such_thing'")
+        self.assertEqual(str(caught.exception), "'TinyJobs' object has no attribute 'lane'")
 
 
 PUBLIC_MODULES = {
